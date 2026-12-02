@@ -1,0 +1,1139 @@
+import { SymbolView } from 'expo-symbols';
+import type { ComponentProps } from 'react';
+import { useEffect, useState } from 'react';
+import { useSQLiteContext } from 'expo-sqlite';
+import {
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { useDesignSystem } from '@/components/design-system-provider';
+import { SegmentedControl } from '@/components/segmented-control';
+import { QuickTransactionModal } from '@/components/quick-transaction-modal';
+import { getCategoryIconSymbol } from '@/constants/category-icons';
+import {
+  TransactionDetailsModal,
+} from '@/components/transaction-details-modal';
+import {
+  getMonthKey,
+  recordActiveDay,
+  useCategoryBudgetProgress,
+  deleteTransaction,
+  useNetWorth,
+  useRecentTransactions,
+  useSpendingPeriodSummary,
+  useTodaysSnapshot,
+  useUserMeta,
+  type RecentTransaction,
+  type AccountTransaction,
+  type SpendingPeriod,
+  type SpendingPeriodSummary,
+  type TransactionType,
+} from '@/db';
+
+type HomeDashboardProps = {
+  onOpenHistory: () => void;
+};
+
+const MASKED_BALANCE = '••••••';
+const spendingPeriodOptions = [
+  { label: 'Day', value: 'day' },
+  { label: 'Week', value: 'week' },
+  { label: 'Month', value: 'month' },
+] as const;
+
+export function HomeDashboard({ onOpenHistory }: HomeDashboardProps) {
+  const db = useSQLiteContext();
+  const { tokens, preference, setPreference, hideBalances, setHideBalances } = useDesignSystem();
+  const netWorth = useNetWorth();
+  const snapshot = useTodaysSnapshot();
+  const recent = useRecentTransactions(5);
+  const categoryBudgets = useCategoryBudgetProgress(getMonthKey());
+  const userMeta = useUserMeta();
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [selectedTransaction, setSelectedTransaction] = useState<RecentTransaction | null>(null);
+  const [transactionToEdit, setTransactionToEdit] = useState<AccountTransaction | null>(null);
+  const [spendingPeriod, setSpendingPeriod] = useState<SpendingPeriod>('day');
+  const [now, setNow] = useState(() => new Date());
+  const spending = useSpendingPeriodSummary(spendingPeriod, now);
+
+  useEffect(() => {
+    let active = true;
+    recordActiveDay(db).catch((error: unknown) => {
+      if (active) {
+        setActivityError(error instanceof Error ? error.message : String(error));
+      }
+    });
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [db]);
+
+  const hasData = netWorth.data?.hasData ?? false;
+  const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(now);
+  const monthDay = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }).format(now);
+  const hour = now.getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const todayLabel = `${weekday}, ${monthDay}`.toUpperCase();
+  const daySnapshot = snapshot.data;
+  const spendingData = spending.data;
+  const recentTransactions = recent.data ?? [];
+  const maxPeriodSpend = Math.max(...(spendingData?.buckets.map((bucket) => bucket.amountCents) ?? []), 1);
+  const spentToday = daySnapshot?.spentTodayCents ?? 0;
+  const dailyBudget = daySnapshot?.dailyBudgetCents ?? 0;
+  const displayAmount = (cents: number) => (hideBalances ? MASKED_BALANCE : formatMoney(cents));
+  const dashboardError =
+    netWorth.error ??
+    snapshot.error ??
+    recent.error ??
+    categoryBudgets.error ??
+    userMeta.error;
+
+  const toggleBalances = async () => {
+    setSettingsError(null);
+    try {
+      await setHideBalances(!hideBalances);
+    } catch (error) {
+      setSettingsError(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const toggleTheme = async () => {
+    setSettingsError(null);
+    try {
+      await setPreference(preference === 'dark' ? 'light' : 'dark');
+    } catch (error) {
+      setSettingsError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  return (
+    <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safeArea, { backgroundColor: tokens.bgApp }]}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.page}>
+          <View style={styles.topRow}>
+            <View style={[styles.streakPill, { backgroundColor: tokens.bgElevated }]}>
+              <SymbolView
+                name={{ ios: 'leaf.fill', android: 'eco', web: 'eco' }}
+                tintColor={tokens.accentPrimary}
+                size={14}
+              />
+              <Text style={[styles.streakText, { color: tokens.textPrimary }]}>
+              {userMeta.loading
+                ? 'Loading streak'
+                : userMeta.error
+                  ? 'Streak unavailable'
+                  : `${userMeta.data?.streakCount ?? 0} day streak`}
+              </Text>
+            </View>
+            <View style={styles.headerActions}>
+              <HeaderAction
+                accessibilityLabel={hideBalances ? 'Show balances' : 'Hide balances'}
+                icon={{
+                  ios: hideBalances ? 'eye.slash.fill' : 'eye.fill',
+                  android: hideBalances ? 'visibility_off' : 'visibility',
+                  web: hideBalances ? 'visibility_off' : 'visibility',
+                }}
+                color={tokens.textMuted}
+                backgroundColor={tokens.bgElevated}
+                onPress={toggleBalances}
+              />
+              <HeaderAction
+                accessibilityLabel={`Switch to ${preference === 'dark' ? 'light' : 'dark'} theme`}
+                icon={{
+                  ios: preference === 'dark' ? 'sun.max.fill' : 'moon.fill',
+                  android: preference === 'dark' ? 'light_mode' : 'dark_mode',
+                  web: preference === 'dark' ? 'light_mode' : 'dark_mode',
+                }}
+                color={tokens.textMuted}
+                backgroundColor={tokens.bgElevated}
+                onPress={toggleTheme}
+              />
+            </View>
+          </View>
+
+          <Text style={[styles.date, { color: tokens.textMuted }]}>{todayLabel}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.greeting, { color: tokens.textPrimary }]}>
+            {greeting}, {userMeta.data?.nickname ?? 'Friend'}!
+          </Text>
+          <Text style={[styles.intro, { color: tokens.textMuted }]}>
+            A clearer view of your money starts here.
+          </Text>
+
+          {activityError ? (
+            <Text accessibilityRole="alert" style={[styles.inlineError, { color: tokens.statusExpense }]}>
+              Daily check-in could not be saved: {activityError}
+            </Text>
+          ) : null}
+          {settingsError ? (
+            <Text accessibilityRole="alert" style={[styles.inlineError, { color: tokens.statusExpense }]}>
+              Settings could not be saved: {settingsError}
+            </Text>
+          ) : null}
+          {dashboardError ? (
+            <Text accessibilityRole="alert" style={[styles.inlineError, { color: tokens.statusExpense }]}>
+              Dashboard data could not be loaded: {dashboardError.message}
+            </Text>
+          ) : null}
+
+          <View
+            style={[
+              styles.netWorthCard,
+              { backgroundColor: tokens.bgCard, borderColor: tokens.border },
+            ]}>
+            <View style={styles.cardHeadingRow}>
+              <Text style={[styles.cardEyebrow, { color: tokens.textMuted }]}>TOTAL NET WORTH</Text>
+              <SymbolView
+                name={{ ios: 'arrow.up.right', android: 'north_east', web: 'north_east' }}
+                tintColor={tokens.accentPrimary}
+                size={16}
+              />
+            </View>
+            <Text style={[styles.netWorthAmount, { color: tokens.textPrimary }]}>
+              {netWorth.error
+                ? 'Unavailable'
+                : netWorth.loading && !netWorth.data
+                  ? 'Loading…'
+                  : displayAmount(netWorth.data?.amountCents ?? 0)}
+            </Text>
+            <View style={styles.netWorthFooter}>
+              <View style={[styles.accountCountDot, { backgroundColor: tokens.accentPrimary }]} />
+              <Text style={[styles.netWorthCaption, { color: tokens.textMuted }]}>
+                {hasData
+                  ? `${netWorth.data?.accountCount ?? 0} ${netWorth.data?.accountCount === 1 ? 'account' : 'accounts'}`
+                  : 'Add an account to see your full picture'}
+              </Text>
+            </View>
+          </View>
+
+          <View
+            style={[
+              styles.brandCard,
+              { backgroundColor: tokens.bgElevated, borderColor: tokens.border },
+            ]}>
+            <Image
+              source={require('../../assets/images/sinop.png')}
+              accessibilityLabel="Sinop logo"
+              resizeMode="contain"
+              style={styles.brandMark}
+            />
+            <View style={styles.brandCopy}>
+              <Text style={[styles.brandEyebrow, { color: tokens.accentPrimary }]}>SINOP · YOUR MONEY, IN FOCUS</Text>
+              <Text style={[styles.brandTitle, { color: tokens.textPrimary }]}>
+                Small steps. Big freedom.
+              </Text>
+              <Text style={[styles.brandDescription, { color: tokens.textMuted }]}>
+                Build better money habits, one day at a time.
+              </Text>
+            </View>
+          </View>
+
+          <View
+            style={[
+              styles.spendingCard,
+              { backgroundColor: tokens.bgCard, borderColor: tokens.border },
+            ]}>
+            <View style={styles.spendingHeading}>
+              <View>
+                <Text style={[styles.cardEyebrow, { color: tokens.textMuted }]}>SPENDING</Text>
+                <Text style={[styles.spendingTotal, { color: tokens.textPrimary }]}>
+                  {spending.error
+                    ? 'Unavailable'
+                    : spending.loading && !spending.data
+                      ? 'Loading…'
+                      : displayAmount(spendingData?.totalCents ?? 0)}
+                </Text>
+                <Text style={[styles.spendingCaption, { color: tokens.textMuted }]}>
+                  {getSpendingCaption(spendingPeriod, spendingData?.hasTransactions ?? false)}
+                </Text>
+              </View>
+              <View style={[styles.spendingIcon, { backgroundColor: tokens.bgElevated }]}>
+                <SymbolView
+                  name={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }}
+                  tintColor={tokens.accentPrimary}
+                  size={19}
+                />
+              </View>
+            </View>
+
+            <SegmentedControl
+              options={spendingPeriodOptions}
+              value={spendingPeriod}
+              onValueChange={setSpendingPeriod}
+            />
+
+            {spendingPeriod === 'day' ? (
+              snapshot.error ? (
+                <Text style={[styles.inlineError, { color: tokens.statusExpense }]}>
+                  Daily budget unavailable: {snapshot.error.message}
+                </Text>
+              ) : (
+                <DailyBudgetProgress
+                  spentToday={spendingData?.totalCents ?? spentToday}
+                  dailyBudget={dailyBudget}
+                  remaining={dailyBudget - (spendingData?.totalCents ?? spentToday)}
+                  overBudget={dailyBudget > 0 && (spendingData?.totalCents ?? spentToday) > dailyBudget}
+                  displayAmount={displayAmount}
+                  tokens={tokens}
+                />
+              )
+            ) : spending.error ? (
+              <Text style={[styles.inlineError, { color: tokens.statusExpense }]}>
+                Spending chart unavailable: {spending.error.message}
+              </Text>
+            ) : spending.loading && !spending.data ? (
+              <View style={styles.chartLoading}>
+                <Text style={[styles.summaryFootnote, { color: tokens.textMuted }]}>
+                  Loading spending…
+                </Text>
+              </View>
+            ) : (
+              <SpendingPeriodChart
+                summary={spendingData}
+                maxAmount={maxPeriodSpend}
+                tokens={tokens}
+                hideBalances={hideBalances}
+              />
+            )}
+          </View>
+
+          <View style={styles.activityHeading}>
+            <View>
+              <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>Recent activity</Text>
+              <Text style={[styles.sectionSubtitle, { color: tokens.textMuted }]}>
+                {recentTransactions.length
+                  ? 'Your latest money moves'
+                  : 'Transactions you add will appear here'}
+              </Text>
+            </View>
+            {recentTransactions.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onOpenHistory}
+                style={styles.viewAllButton}>
+                <Text style={[styles.viewAllText, { color: tokens.accentPrimary }]}>See all</Text>
+                <SymbolView
+                  name={{ ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' }}
+                  tintColor={tokens.accentPrimary}
+                  size={13}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+
+          {recent.loading && !recent.data ? (
+            <View style={[styles.activityEmpty, { backgroundColor: tokens.bgCard }]}>
+              <Text style={[styles.emptyTitle, { color: tokens.textMuted }]}>Loading activity…</Text>
+            </View>
+          ) : recentTransactions.length > 0 ? (
+            <View style={[styles.activityList, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+              {recentTransactions.map((transaction, index) => (
+                <TransactionRow
+                  key={transaction.id}
+                  transaction={transaction}
+                  hideBalances={hideBalances}
+                  isLast={index === recentTransactions.length - 1}
+                  onPress={() => setSelectedTransaction(transaction)}
+                />
+              ))}
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.activityEmpty,
+                { backgroundColor: tokens.bgCard, borderColor: tokens.border },
+              ]}>
+              <View style={[styles.emptyIcon, { backgroundColor: tokens.bgElevated }]}>
+                <SymbolView
+                  name={{ ios: 'tray', android: 'inbox', web: 'inbox' }}
+                  tintColor={tokens.textMuted}
+                  size={20}
+                />
+              </View>
+              <Text style={[styles.emptyTitle, { color: tokens.textPrimary }]}>
+                {recent.error ? 'Activity unavailable' : hasData ? 'No activity yet' : 'A fresh start'}
+              </Text>
+              <Text style={[styles.emptyDescription, { color: tokens.textMuted }]}>
+                {recent.error
+                  ? 'We could not load your recent transactions. Check the message above and try again.'
+                  : hasData
+                    ? 'Your transactions will show up here once you start recording them.'
+                    : 'Your balance and activity will grow as you record transactions.'}
+              </Text>
+            </View>
+          )}
+
+          {categoryBudgets.data && categoryBudgets.data.length > 0 ? (
+            <View style={styles.categorySection}>
+              <View style={styles.categoryHeading}>
+                <View>
+                  <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>Budget check-in</Text>
+                  <Text style={[styles.sectionSubtitle, { color: tokens.textMuted }]}>
+                    This month · spending vs. category limit
+                  </Text>
+                </View>
+              </View>
+              <View style={[styles.categoryList, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                {categoryBudgets.data.map((category, index) => (
+                  <View
+                    key={category.categoryId}
+                    style={[
+                      styles.categoryItem,
+                    ]}>
+                    {index > 0 ? <View style={[styles.categoryDivider, { backgroundColor: tokens.border }]} /> : null}
+                    <View style={styles.categoryLine}>
+                      <View style={[styles.categoryDot, { backgroundColor: category.color }]} />
+                      <Text numberOfLines={1} style={[styles.categoryName, { color: tokens.textPrimary }]}>
+                        {category.name}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.categoryPercent,
+                          { color: tokens.textPrimary },
+                        ]}>
+                        {displayAmount(category.spentCents)}
+                        <Text style={{ color: tokens.textMuted }}>
+                          {' / '}
+                          {displayAmount(category.allocatedCents)}
+                        </Text>
+                      </Text>
+                    </View>
+                    <View style={[styles.categoryProgressTrack, { backgroundColor: tokens.bgElevated }]}>
+                      <View
+                        style={[
+                          styles.categoryProgressFill,
+                          {
+                            backgroundColor: category.isOverBudget ? tokens.statusExpense : category.color,
+                            width: `${Math.min(category.percentage, 100)}%`,
+                          },
+                        ]}
+                      />
+                    </View>
+                    <Text
+                      style={[
+                        styles.categoryBudgetStatus,
+                        {
+                          color: category.allocatedCents === 0
+                            ? tokens.statusWarning
+                            : category.isOverBudget
+                              ? tokens.statusExpense
+                              : tokens.textMuted,
+                        },
+                      ]}>
+                      {category.allocatedCents === 0
+                        ? 'No category limit set'
+                        : category.isOverBudget
+                          ? `${displayAmount(category.spentCents - category.allocatedCents)} over limit`
+                          : `${displayAmount(category.allocatedCents - category.spentCents)} left`}
+                      {category.allocatedCents > 0 ? ` · ${Math.round(category.percentage)}% used` : ''}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          <Text style={[styles.footerNote, { color: tokens.textMuted }]}>
+            Your data stays on this device.
+          </Text>
+        </View>
+      </ScrollView>
+      <TransactionDetailsModal
+        transaction={selectedTransaction}
+        visible={selectedTransaction !== null}
+        onClose={() => setSelectedTransaction(null)}
+        onEdit={() => {
+          if (!selectedTransaction) return;
+          setTransactionToEdit({
+            id: selectedTransaction.id,
+            title: selectedTransaction.title,
+            type: selectedTransaction.type,
+            amountCents: selectedTransaction.amountCents,
+            timestamp: selectedTransaction.timestamp,
+            direction: selectedTransaction.type === 'income' ? 'in' : 'out',
+            accountId: selectedTransaction.accountId,
+            transferAccountId: selectedTransaction.transferAccountId,
+            categoryId: selectedTransaction.categoryId,
+            categoryName: selectedTransaction.categoryName,
+            categoryColor: selectedTransaction.categoryColor,
+            categoryIcon: selectedTransaction.categoryIcon,
+            transferAccountName: selectedTransaction.transferAccountName,
+            imageUri: selectedTransaction.imageUri,
+          });
+          setSelectedTransaction(null);
+        }}
+        onDelete={() => {
+          if (!selectedTransaction) return Promise.resolve();
+          return deleteTransaction(db, selectedTransaction.id);
+        }}
+      />
+      <QuickTransactionModal
+        visible={transactionToEdit !== null}
+        initialTransaction={transactionToEdit}
+        mode="edit"
+        onClose={() => setTransactionToEdit(null)}
+      />
+    </SafeAreaView>
+  );
+}
+
+function HeaderAction({
+  accessibilityLabel,
+  icon,
+  color,
+  backgroundColor,
+  onPress,
+}: {
+  accessibilityLabel: string;
+  icon: ComponentProps<typeof SymbolView>['name'];
+  color: string;
+  backgroundColor: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.headerAction,
+        { backgroundColor },
+        pressed && styles.pressed,
+      ]}>
+      <SymbolView name={icon} tintColor={color} size={17} />
+    </Pressable>
+  );
+}
+
+function SpendingPeriodChart({
+  summary,
+  maxAmount,
+  tokens,
+  hideBalances,
+}: {
+  summary: SpendingPeriodSummary | undefined;
+  maxAmount: number;
+  tokens: ReturnType<typeof useDesignSystem>['tokens'];
+  hideBalances: boolean;
+}) {
+  const buckets = summary?.buckets ?? [];
+  return (
+    <View>
+      <View
+        accessibilityLabel={
+          summary?.period === 'month'
+            ? 'Spending by week this month'
+            : 'Spending by day for the last seven days'
+        }
+        style={styles.chart}
+        accessibilityRole="image">
+        {buckets.map((bucket, index) => {
+          const height =
+            bucket.amountCents === 0 ? 4 : Math.max(6, (bucket.amountCents / maxAmount) * 48);
+          return (
+            <View key={bucket.key} style={styles.chartColumn}>
+              <Text numberOfLines={1} style={[styles.chartAmount, { color: tokens.textMuted }]}>
+                {bucket.amountCents > 0
+                  ? hideBalances
+                    ? '••'
+                    : formatCompactMoney(bucket.amountCents)
+                  : ''}
+              </Text>
+              <View style={styles.chartBarTrack}>
+                <View
+                  style={[
+                    styles.chartBar,
+                    {
+                      height,
+                      backgroundColor:
+                        index === buckets.length - 1 && bucket.amountCents > 0
+                          ? tokens.accentPrimary
+                          : tokens.border,
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.chartLabel, { color: tokens.textMuted }]}>{bucket.label}</Text>
+            </View>
+          );
+        })}
+      </View>
+      {!summary?.hasTransactions ? (
+        <Text style={[styles.chartEmptyText, { color: tokens.textMuted }]}>
+          No expenses recorded for this period yet.
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function DailyBudgetProgress({
+  spentToday,
+  dailyBudget,
+  remaining,
+  overBudget,
+  displayAmount,
+  tokens,
+}: {
+  spentToday: number;
+  dailyBudget: number;
+  remaining: number;
+  overBudget: boolean;
+  displayAmount: (cents: number) => string;
+  tokens: ReturnType<typeof useDesignSystem>['tokens'];
+}) {
+  const progress = dailyBudget > 0 ? Math.min(spentToday / dailyBudget, 1) : 0;
+  return (
+    <View style={styles.dailyBudget}>
+      <View style={styles.dailyBudgetHeading}>
+        <Text style={[styles.summaryFootnote, { color: tokens.textMuted }]}>Daily budget</Text>
+        <Text style={[styles.dailyBudgetAmount, { color: tokens.textPrimary }]}>
+          {dailyBudget > 0 ? displayAmount(dailyBudget) : 'Not set'}
+        </Text>
+      </View>
+      <View
+        accessibilityLabel={
+          dailyBudget > 0
+            ? `${Math.round((spentToday / dailyBudget) * 100)} percent of daily budget spent`
+            : 'Daily budget not set'
+        }
+        accessibilityRole="progressbar"
+        accessibilityValue={{
+          min: 0,
+          max: dailyBudget || 1,
+          now: Math.min(spentToday, dailyBudget || 1),
+        }}
+        style={[styles.progressTrack, { backgroundColor: tokens.bgElevated }]}>
+        <View
+          style={[
+            styles.progressFill,
+            {
+              backgroundColor: overBudget ? tokens.statusExpense : tokens.accentPrimary,
+              width: `${dailyBudget > 0 ? Math.max(progress * 100, spentToday > 0 ? 2 : 0) : 0}%`,
+            },
+          ]}
+        />
+      </View>
+      <Text
+        style={[
+          styles.remainingText,
+          { color: overBudget ? tokens.statusExpense : tokens.accentPrimary },
+        ]}>
+        {dailyBudget > 0
+          ? overBudget
+            ? `${displayAmount(Math.abs(remaining))} over today’s budget`
+            : `${displayAmount(remaining)} left today`
+          : 'Set a daily budget in Plan to track your limit'}
+      </Text>
+    </View>
+  );
+}
+
+function TransactionRow({
+  transaction,
+  hideBalances,
+  isLast,
+  onPress,
+}: {
+  transaction: RecentTransaction;
+  hideBalances: boolean;
+  isLast: boolean;
+  onPress: () => void;
+}) {
+  const { tokens } = useDesignSystem();
+  const typeColor =
+    transaction.type === 'income'
+      ? tokens.statusIncome
+      : transaction.type === 'expense'
+        ? tokens.statusExpense
+        : tokens.textMuted;
+  const icon = transaction.type === 'transfer'
+    ? getTransactionIcon(transaction.type)
+    : transaction.categoryIcon
+      ? getCategoryIconSymbol(transaction.categoryIcon)
+      : getTransactionIcon(transaction.type);
+  const iconColor = transaction.categoryColor ?? typeColor;
+  const signedAmount =
+    transaction.type === 'income'
+      ? `+${formatMoney(transaction.amountCents)}`
+      : transaction.type === 'expense'
+        ? `−${formatMoney(transaction.amountCents)}`
+        : formatMoney(transaction.amountCents);
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(transaction.timestamp));
+  const detail =
+    transaction.type === 'transfer'
+      ? `${transaction.accountName} → ${transaction.transferAccountName ?? 'Account'}`
+      : transaction.categoryName ?? transaction.accountName;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`View details for ${transaction.title}`}
+      onPress={onPress}
+      style={[
+        styles.transactionRow,
+        !isLast && { borderBottomColor: tokens.border, borderBottomWidth: StyleSheet.hairlineWidth },
+      ]}>
+      <View style={[styles.transactionIcon, { backgroundColor: `${iconColor}20` }]}>
+        <SymbolView name={icon} tintColor={iconColor} size={18} />
+      </View>
+      <View style={styles.transactionCopy}>
+        <Text numberOfLines={1} style={[styles.transactionTitle, { color: tokens.textPrimary }]}>
+          {transaction.title}
+        </Text>
+        <Text numberOfLines={1} style={[styles.transactionDetail, { color: tokens.textMuted }]}>
+          {time} · {detail}
+        </Text>
+      </View>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[styles.transactionAmount, { color: typeColor }]}>
+        {hideBalances ? MASKED_BALANCE : signedAmount}
+      </Text>
+    </Pressable>
+  );
+}
+
+function getTransactionIcon(type: TransactionType): ComponentProps<typeof SymbolView>['name'] {
+  switch (type) {
+    case 'income':
+      return { ios: 'arrow.down.left', android: 'south_west', web: 'south_west' };
+    case 'expense':
+      return { ios: 'arrow.up.right', android: 'north_east', web: 'north_east' };
+    case 'transfer':
+      return { ios: 'arrow.left.arrow.right', android: 'swap_horiz', web: 'swap_horiz' };
+  }
+}
+
+function formatMoney(cents: number): string {
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: 'PHP',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
+}
+
+function formatCompactMoney(cents: number): string {
+  return new Intl.NumberFormat(undefined, {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(cents / 100);
+}
+
+function getSpendingCaption(period: SpendingPeriod, hasTransactions: boolean): string {
+  if (!hasTransactions) {
+    return period === 'day' ? 'No expenses today' : 'No expenses this period';
+  }
+  if (period === 'day') {
+    return 'Spent today';
+  }
+  if (period === 'week') {
+    return 'Total · last 7 days';
+  }
+  return `Total · ${new Intl.DateTimeFormat(undefined, { month: 'long' }).format(new Date())} to date`;
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+  },
+  page: {
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 30,
+    gap: 16,
+  },
+  topRow: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  streakPill: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+  },
+  streakText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  headerAction: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.96 }],
+  },
+  date: {
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.9,
+    marginBottom: -11,
+  },
+  greeting: {
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: '700',
+    letterSpacing: -0.5,
+  },
+  intro: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: -14,
+  },
+  inlineError: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  netWorthCard: {
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 18,
+    gap: 10,
+  },
+  cardHeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  cardEyebrow: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+  },
+  netWorthAmount: {
+    fontSize: 30,
+    lineHeight: 36,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+  },
+  netWorthFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  accountCountDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  netWorthCaption: {
+    fontSize: 11,
+  },
+  brandCard: {
+    minHeight: 112,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 16,
+    gap: 15,
+  },
+  brandMark: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+  },
+  brandCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  brandEyebrow: {
+    fontSize: 8,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  brandTitle: {
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: '700',
+  },
+  brandDescription: {
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  spendingCard: {
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 18,
+    gap: 16,
+  },
+  spendingHeading: {
+    minHeight: 75,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  spendingTotal: {
+    marginTop: 5,
+    fontSize: 26,
+    lineHeight: 32,
+    fontWeight: '700',
+  },
+  spendingCaption: {
+    marginTop: 2,
+    fontSize: 11,
+  },
+  spendingIcon: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 15,
+  },
+  dailyBudget: {
+    gap: 10,
+  },
+  dailyBudgetHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dailyBudgetAmount: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  chart: {
+    height: 90,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    paddingTop: 6,
+  },
+  chartColumn: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 5,
+  },
+  chartAmount: {
+    minHeight: 12,
+    fontSize: 9,
+    fontWeight: '600',
+  },
+  chartBarTrack: {
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  chartBar: {
+    width: 14,
+    maxWidth: '60%',
+    borderRadius: 6,
+  },
+  chartLabel: {
+    fontSize: 9,
+    fontWeight: '600',
+  },
+  chartEmptyText: {
+    marginTop: 5,
+    fontSize: 10,
+    textAlign: 'center',
+  },
+  chartLoading: {
+    height: 90,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  summaryFootnote: {
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  progressTrack: {
+    height: 5,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  remainingText: {
+    fontSize: 9,
+    fontWeight: '600',
+  },
+  activityHeading: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    marginTop: 5,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    lineHeight: 21,
+    fontWeight: '700',
+  },
+  sectionSubtitle: {
+    marginTop: 3,
+    fontSize: 11,
+  },
+  viewAllButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 6,
+  },
+  viewAllText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  activityList: {
+    borderWidth: 1,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+  },
+  transactionRow: {
+    minHeight: 70,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingVertical: 11,
+  },
+  transactionIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  transactionCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  transactionTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  transactionDetail: {
+    fontSize: 10,
+  },
+  transactionAmount: {
+    maxWidth: 106,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'right',
+  },
+  activityEmpty: {
+    minHeight: 190,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: 20,
+  },
+  emptyIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  emptyTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  emptyDescription: {
+    maxWidth: 250,
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
+    marginTop: 5,
+  },
+  categorySection: {
+    gap: 10,
+  },
+  categoryHeading: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  categoryList: {
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+  },
+  categoryItem: {
+    minHeight: 68,
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 11,
+  },
+  categoryLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  categoryDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginBottom: 8,
+  },
+  categoryProgressTrack: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginLeft: 17,
+  },
+  categoryProgressFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+  categoryDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  categoryName: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  categoryPercent: {
+    flexShrink: 0,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  categoryBudgetStatus: {
+    marginLeft: 17,
+    fontSize: 10,
+    fontWeight: '500',
+  },
+  footerNote: {
+    fontSize: 10,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+});

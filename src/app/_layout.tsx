@@ -1,18 +1,36 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { SQLiteProvider } from 'expo-sqlite';
+import { StatusBar } from 'expo-status-bar';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
-
-SplashScreen.preventAutoHideAsync();
+import { DesignSystemProvider, useDesignSystem } from '@/components/design-system-provider';
+import { OnboardingGate } from '@/components/onboarding-gate';
+import { ToastProvider } from '@/components/toast-provider';
+import { initializeDatabase } from '@/db';
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SQLiteProvider databaseName="sinop.db" onInit={initializeDatabase}>
+        <DesignSystemProvider>
+          <ToastProvider>
+            <ThemedNavigation />
+          </ToastProvider>
+        </DesignSystemProvider>
+      </SQLiteProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+function ThemedNavigation() {
+  const { preference } = useDesignSystem();
+  return (
+    <ThemeProvider value={preference === 'dark' ? DarkTheme : DefaultTheme}>
+      <StatusBar style={preference === 'dark' ? 'light' : 'dark'} />
+      <OnboardingGate>
+        <AppTabs />
+      </OnboardingGate>
     </ThemeProvider>
   );
 }
