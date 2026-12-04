@@ -29,7 +29,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
   const showToast = useCallback((message: string, kind: ToastKind = 'success') => {
     if (dismissTimer.current) clearTimeout(dismissTimer.current);
     setToast({ id: ++nextId.current, message, kind });
-    dismissTimer.current = setTimeout(() => setToast(null), 2800);
+    dismissTimer.current = setTimeout(() => setToast(null), 2100);
   }, []);
 
   useEffect(() => () => {
@@ -51,27 +51,41 @@ export function ToastProvider({ children }: PropsWithChildren) {
         <View pointerEvents="box-none" style={styles.modalHost}>
           {toast ? (
             <View pointerEvents="box-none" style={[styles.host, { top: insets.top + 10 }]}>
-              <Pressable
-                accessibilityRole="alert"
-                accessibilityLabel={toast.message}
-                onPress={dismiss}
-                style={[styles.toast, { backgroundColor: color, borderColor: color }]}>
-                <View style={styles.icon}>
+              <View style={[styles.toast, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                <Pressable
+                  accessibilityRole="alert"
+                  accessibilityLabel={toast.message}
+                  onPress={dismiss}
+                  style={styles.toastBody}>
+                  <View style={[styles.icon, { backgroundColor: tokens.bgElevated }]}>
+                    <SymbolView
+                      name={
+                        isExpense
+                          ? { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }
+                          : { ios: 'checkmark', android: 'check', web: 'check' }
+                      }
+                      tintColor={color}
+                      size={17}
+                    />
+                  </View>
+                  <Text numberOfLines={2} style={[styles.message, { color: tokens.textPrimary }]}>
+                    {toast.message}
+                  </Text>
+                  <View style={[styles.status, { backgroundColor: color }]} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss notification"
+                  onPress={dismiss}
+                  hitSlop={8}
+                  style={styles.closeButton}>
                   <SymbolView
-                    name={
-                      isExpense
-                        ? { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }
-                        : { ios: 'checkmark', android: 'check', web: 'check' }
-                    }
-                    tintColor="#FFFFFF"
-                    size={17}
+                    name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                    tintColor={tokens.textMuted}
+                    size={15}
                   />
-                </View>
-                <Text numberOfLines={2} style={styles.message}>
-                  {toast.message}
-                </Text>
-                <View style={styles.status} />
-              </Pressable>
+                </Pressable>
+              </View>
             </View>
           ) : null}
         </View>
@@ -103,16 +117,23 @@ const styles = StyleSheet.create({
     minHeight: 58,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
     borderWidth: 1,
     borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
     elevation: 10,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 5 },
     shadowOpacity: 0.24,
     shadowRadius: 12,
+  },
+  toastBody: {
+    flex: 1,
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingLeft: 5,
   },
   icon: {
     width: 34,
@@ -120,19 +141,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.18)',
   },
   message: {
     flex: 1,
-    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
     lineHeight: 19,
+  },
+  closeButton: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
   },
   status: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#FFFFFF',
   },
 });

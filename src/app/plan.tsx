@@ -711,7 +711,7 @@ function PlanEditor({
   const [linkedGoalAccountId, setLinkedGoalAccountId] = useState<string | null>(goal?.accountId ?? null);
   const [goalImageUri, setGoalImageUri] = useState<string | null>(goal?.imageUri ?? null);
   const [pickingGoalImage, setPickingGoalImage] = useState(false);
-  const linkedGoalAccounts = accounts.filter((account) => account.type === 'E-Wallet' || account.type === 'Bank');
+  const linkedGoalAccounts = accounts;
   const linkedGoalAccount = linkedGoalAccounts.find((account) => account.id === linkedGoalAccountId);
 
   const title = editor?.kind === 'budget'
@@ -926,7 +926,7 @@ function PlanEditor({
                 <TextInput value={name} onChangeText={setName} placeholder="e.g. Emergency fund" placeholderTextColor={tokens.textMuted} style={[styles.input, { backgroundColor: tokens.bgCard, borderColor: tokens.border, color: tokens.textPrimary }]} />
                 <FieldLabel>Target amount (PHP)</FieldLabel>
                 <TextInput keyboardType="decimal-pad" value={amount} onChangeText={(value) => setAmount(formatAmountInput(value))} onBlur={() => { if (amount) setAmount(formatAmountInput(amount, true)); }} placeholder="50,000.00" placeholderTextColor={tokens.textMuted} style={[styles.input, { backgroundColor: tokens.bgCard, borderColor: tokens.border, color: tokens.textPrimary }]} />
-                <FieldLabel>Link E-Wallet or Bank (optional)</FieldLabel>
+                <FieldLabel>Link account (optional)</FieldLabel>
                 <View style={styles.chipWrap}>
                   <ChoiceChip label="Manual savings" selected={!linkedGoalAccountId} onPress={() => setLinkedGoalAccountId(null)} />
                   {linkedGoalAccounts.map((account) => (
@@ -1073,7 +1073,7 @@ function DateField({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const { tokens, preference } = useDesignSystem();
+  const { tokens, resolvedTheme } = useDesignSystem();
   const [pickerVisible, setPickerVisible] = useState(false);
   const [pickerDate, setPickerDate] = useState(() => dateFromInput(value) ?? new Date());
   const selectedDate = dateFromInput(value);
@@ -1138,7 +1138,7 @@ function DateField({
             mode="date"
             display="spinner"
             value={pickerDate}
-            themeVariant={preference}
+            themeVariant={resolvedTheme}
             onChange={(_event, selectedDate) => {
               if (selectedDate) setPickerDate(selectedDate);
             }}

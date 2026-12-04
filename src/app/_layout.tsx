@@ -24,10 +24,10 @@ export default function TabLayout() {
 }
 
 function ThemedNavigation() {
-  const { preference } = useDesignSystem();
+  const { resolvedTheme } = useDesignSystem();
   return (
-    <ThemeProvider value={preference === 'dark' ? DarkTheme : DefaultTheme}>
-      <StatusBar style={preference === 'dark' ? 'light' : 'dark'} />
+    <ThemeProvider value={resolvedTheme === 'dark' ? DarkTheme : DefaultTheme}>
+      <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
       <OnboardingGate>
         <AppTabs />
       </OnboardingGate>

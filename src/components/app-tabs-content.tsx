@@ -3,6 +3,7 @@ import { Stack, router, usePathname, type Href } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { BottomNav, type BottomNavItem } from '@/components/bottom-nav';
+import { BudgetAlertMonitor } from '@/components/budget-alert-monitor';
 import { useDesignSystem } from '@/components/design-system-provider';
 import { QuickTransactionModal } from '@/components/quick-transaction-modal';
 
@@ -38,27 +39,33 @@ export default function AppTabsContent() {
   const pathname = usePathname();
   const [quickAddVisible, setQuickAddVisible] = useState(false);
   const currentKey = pathname === '/' ? 'home' : pathname.split('/').filter(Boolean)[0] ?? 'home';
+  const isSettingsRoute = pathname === '/settings';
 
   return (
     <View style={[styles.root, { backgroundColor: tokens.bgApp }]}>
       <View style={styles.route}>
         <Stack screenOptions={{ headerShown: false }} />
       </View>
-      <BottomNav
-        items={navigationItems}
-        selectedKey={currentKey}
-        onSelect={(key) => {
-          const item = navigationItems.find((navigationItem) => navigationItem.key === key);
-          if (item) {
-            router.navigate(item.href);
-          }
-        }}
-        onAdd={() => setQuickAddVisible(true)}
-      />
-      <QuickTransactionModal
-        visible={quickAddVisible}
-        onClose={() => setQuickAddVisible(false)}
-      />
+      {!isSettingsRoute ? (
+        <>
+          <BottomNav
+            items={navigationItems}
+            selectedKey={currentKey}
+            onSelect={(key) => {
+              const item = navigationItems.find((navigationItem) => navigationItem.key === key);
+              if (item) {
+                router.navigate(item.href);
+              }
+            }}
+            onAdd={() => setQuickAddVisible(true)}
+          />
+          <QuickTransactionModal
+            visible={quickAddVisible}
+            onClose={() => setQuickAddVisible(false)}
+          />
+        </>
+      ) : null}
+      <BudgetAlertMonitor />
     </View>
   );
 }

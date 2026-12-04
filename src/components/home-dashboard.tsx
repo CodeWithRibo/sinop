@@ -38,6 +38,7 @@ import {
 
 type HomeDashboardProps = {
   onOpenHistory: () => void;
+  onOpenSettings: () => void;
 };
 
 const MASKED_BALANCE = '••••••';
@@ -47,9 +48,9 @@ const spendingPeriodOptions = [
   { label: 'Month', value: 'month' },
 ] as const;
 
-export function HomeDashboard({ onOpenHistory }: HomeDashboardProps) {
+export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardProps) {
   const db = useSQLiteContext();
-  const { tokens, preference, setPreference, hideBalances, setHideBalances } = useDesignSystem();
+  const { tokens, resolvedTheme, setPreference, hideBalances, setHideBalances } = useDesignSystem();
   const netWorth = useNetWorth();
   const snapshot = useTodaysSnapshot();
   const recent = useRecentTransactions(5);
@@ -108,7 +109,7 @@ export function HomeDashboard({ onOpenHistory }: HomeDashboardProps) {
   const toggleTheme = async () => {
     setSettingsError(null);
     try {
-      await setPreference(preference === 'dark' ? 'light' : 'dark');
+      await setPreference(resolvedTheme === 'dark' ? 'light' : 'dark');
     } catch (error) {
       setSettingsError(error instanceof Error ? error.message : String(error));
     }
@@ -148,15 +149,26 @@ export function HomeDashboard({ onOpenHistory }: HomeDashboardProps) {
                 onPress={toggleBalances}
               />
               <HeaderAction
-                accessibilityLabel={`Switch to ${preference === 'dark' ? 'light' : 'dark'} theme`}
+                accessibilityLabel={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} theme`}
                 icon={{
-                  ios: preference === 'dark' ? 'sun.max.fill' : 'moon.fill',
-                  android: preference === 'dark' ? 'light_mode' : 'dark_mode',
-                  web: preference === 'dark' ? 'light_mode' : 'dark_mode',
+                  ios: resolvedTheme === 'dark' ? 'sun.max.fill' : 'moon.fill',
+                  android: resolvedTheme === 'dark' ? 'light_mode' : 'dark_mode',
+                  web: resolvedTheme === 'dark' ? 'light_mode' : 'dark_mode',
                 }}
                 color={tokens.textMuted}
                 backgroundColor={tokens.bgElevated}
                 onPress={toggleTheme}
+              />
+              <HeaderAction
+                accessibilityLabel="Open settings"
+                icon={{
+                  ios: 'gearshape.fill',
+                  android: 'settings',
+                  web: 'settings',
+                }}
+                color={tokens.textMuted}
+                backgroundColor={tokens.bgElevated}
+                onPress={onOpenSettings}
               />
             </View>
           </View>
@@ -221,7 +233,7 @@ export function HomeDashboard({ onOpenHistory }: HomeDashboardProps) {
               { backgroundColor: tokens.bgElevated, borderColor: tokens.border },
             ]}>
             <Image
-              source={require('../../assets/images/sinop.png')}
+              source={require('../../assets/images/sinop.jpg')}
               accessibilityLabel="Sinop logo"
               resizeMode="contain"
               style={styles.brandMark}

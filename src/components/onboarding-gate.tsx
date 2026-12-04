@@ -61,7 +61,7 @@ export function OnboardingGate({ children }: PropsWithChildren) {
       <View style={[styles.screen, { backgroundColor: tokens.bgApp }]}>
         <Animated.Image
           accessibilityLabel="Sinop"
-          source={require('../../assets/images/sinop.png')}
+          source={require('../../assets/images/sinop.jpg')}
           resizeMode="contain"
           style={[styles.loadingLogo, { transform: [{ scale: pulse }] }]}
         />
@@ -74,7 +74,7 @@ export function OnboardingGate({ children }: PropsWithChildren) {
   if (userMeta.error || !userMeta.data) {
     return (
       <View style={[styles.screen, { backgroundColor: tokens.bgApp }]}>
-        <Image source={require('../../assets/images/sinop.png')} resizeMode="contain" style={styles.formLogo} />
+        <Image source={require('../../assets/images/sinop.jpg')} resizeMode="contain" style={styles.formLogo} />
         <Text style={[styles.title, { color: tokens.textPrimary }]}>Sinop could not load</Text>
         <Text style={[styles.description, { color: tokens.textMuted }]}>
           {userMeta.error?.message ?? 'Your local profile is unavailable.'}
@@ -92,7 +92,7 @@ export function OnboardingGate({ children }: PropsWithChildren) {
       <View style={styles.form}>
         <Animated.Image
           accessibilityLabel="Sinop"
-          source={require('../../assets/images/sinop.png')}
+          source={require('../../assets/images/sinop.jpg')}
           resizeMode="contain"
           style={[styles.formLogo, { transform: [{ scale: pulse }] }]}
         />
@@ -139,8 +139,8 @@ export function OnboardingGate({ children }: PropsWithChildren) {
 const styles = StyleSheet.create({
   screen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 },
   form: { width: '100%', maxWidth: 420, alignItems: 'center' },
-  loadingLogo: { width: 210, height: 210, marginBottom: 22 },
-  formLogo: { width: 176, height: 176, marginBottom: 18 },
+  loadingLogo: { width: 210, height: 210, marginBottom: 22, borderRadius: 999},
+  formLogo: { width: 176, height: 176, marginBottom: 18, borderRadius: 999 },
   loadingLabel: { marginTop: 12, fontSize: 13, fontWeight: '600' },
   eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.3, marginBottom: 11 },
   title: { fontSize: 25, lineHeight: 32, fontWeight: '800', textAlign: 'center' },

@@ -119,14 +119,16 @@ function getDateLabel(date: Date, todayKey: string): string {
 
 export default function HistoryScreen() {
   const db = useSQLiteContext();
-  const { tokens, preference, hideBalances } = useDesignSystem();
+  const { tokens, resolvedTheme, hideBalances } = useDesignSystem();
   const { showToast } = useToast();
   const history = useAllTransactions();
   const accountsState = useAccountsWithBalances();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<HistoryFilter>('all');
-  const [dateFilter, setDateFilter] = useState<string | null>(null);
+  const [dateFromFilter, setDateFromFilter] = useState('');
+  const [dateToFilter, setDateToFilter] = useState('');
   const [datePickerVisible, setDatePickerVisible] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<'from' | 'to'>('from');
   const [pickerDate, setPickerDate] = useState(() => new Date());
   const [collapsedDates, setCollapsedDates] = useState<Set<string>>(() => new Set());
   const [activeAction, setActiveAction] = useState<HistoryTransaction | null>(null);
@@ -135,13 +137,16 @@ export default function HistoryScreen() {
   const [editingBalanceAccount, setEditingBalanceAccount] = useState<AccountSummary | null>(null);
   const accounts = accountsState.data ?? [];
   const todayKey = localDateKey(new Date());
-  const selectedDate = dateFilter ? dateFromKey(dateFilter) : null;
 
   const visibleTransactions = useMemo(() => {
     const text = query.trim().toLocaleLowerCase();
+    const validFrom = dateFromKey(dateFromFilter) ? dateFromFilter : null;
+    const validTo = dateFromKey(dateToFilter) ? dateToFilter : null;
     return (history.data ?? []).filter((transaction) => {
       if (filter !== 'all' && transaction.type !== filter) return false;
-      if (dateFilter && localDateKey(new Date(transaction.timestamp)) !== dateFilter) return false;
+      const transactionDate = localDateKey(new Date(transaction.timestamp));
+      if (validFrom && transactionDate < validFrom) return false;
+      if (validTo && transactionDate > validTo) return false;
       if (!text) return true;
       const searchable = [
         transaction.title,
@@ -152,7 +157,7 @@ export default function HistoryScreen() {
       ].filter(Boolean).join(' ').toLocaleLowerCase();
       return searchable.includes(text);
     });
-  }, [dateFilter, filter, history.data, query]);
+  }, [dateFromFilter, dateToFilter, filter, history.data, query]);
 
   const sections = useMemo<HistorySection[]>(() => {
     const groups = new Map<string, HistoryTransaction[]>();
@@ -196,8 +201,21 @@ export default function HistoryScreen() {
   }, [collapsedDates, todayKey, visibleTransactions]);
   const hasExpandedSection = sections.some((section) => section.data.length > 0);
 
-  const openDatePicker = () => {
-    const initialDate = selectedDate ?? new Date();
+  const setRangeBoundary = (target: 'from' | 'to', date: Date) => {
+    const key = localDateKey(date);
+    if (target === 'from') {
+      setDateFromFilter(key);
+      if (dateToFilter && dateToFilter < key) setDateToFilter(key);
+    } else {
+      setDateToFilter(key);
+      if (dateFromFilter && dateFromFilter > key) setDateFromFilter(key);
+    }
+  };
+
+  const openDatePicker = (target: 'from' | 'to') => {
+    setPickerTarget(target);
+    const selectedKey = target === 'from' ? dateFromFilter : dateToFilter;
+    const initialDate = dateFromKey(selectedKey) ?? new Date();
     setPickerDate(initialDate);
     if (Platform.OS === 'android') {
       DateTimePickerAndroid.open({
@@ -205,7 +223,7 @@ export default function HistoryScreen() {
         mode: 'date',
         display: 'calendar',
         onChange: (_event, date) => {
-          if (date) setDateFilter(localDateKey(date));
+          if (date) setRangeBoundary(target, date);
         },
       });
     } else {
@@ -331,32 +349,55 @@ export default function HistoryScreen() {
 
             <View style={styles.filterToolbar}>
               {Platform.OS === 'web' ? (
-                <View style={[styles.webDateFilter, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
-                  <SymbolView name={{ ios: 'calendar', android: 'calendar_month', web: 'calendar_month' }} tintColor={tokens.accentPrimary} size={17} />
-                  <TextInput
-                    accessibilityLabel="Filter by date"
-                    onChangeText={(value) => setDateFilter(value || null)}
-                    placeholder="YYYY-MM-DD"
-                    placeholderTextColor={tokens.textMuted}
-                    style={[styles.webDateInput, { color: tokens.textPrimary }]}
-                    value={dateFilter ?? ''}
-                  />
+                <View style={styles.rangeInputs}>
+                  <View style={[styles.webDateFilter, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                    <Text style={[styles.rangeLabel, { color: tokens.textMuted }]}>From</Text>
+                    <TextInput
+                      accessibilityLabel="Start date"
+                      onChangeText={setDateFromFilter}
+                      placeholder="YYYY-MM-DD"
+                      placeholderTextColor={tokens.textMuted}
+                      style={[styles.webDateInput, { color: tokens.textPrimary }]}
+                      value={dateFromFilter}
+                    />
+                  </View>
+                  <View style={[styles.webDateFilter, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                    <Text style={[styles.rangeLabel, { color: tokens.textMuted }]}>To</Text>
+                    <TextInput
+                      accessibilityLabel="End date"
+                      onChangeText={setDateToFilter}
+                      placeholder="YYYY-MM-DD"
+                      placeholderTextColor={tokens.textMuted}
+                      style={[styles.webDateInput, { color: tokens.textPrimary }]}
+                      value={dateToFilter}
+                    />
+                  </View>
                 </View>
               ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={openDatePicker}
-                  style={[styles.dateFilter, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
-                  <SymbolView name={{ ios: 'calendar', android: 'calendar_month', web: 'calendar_month' }} tintColor={tokens.accentPrimary} size={17} />
-                  <Text numberOfLines={1} style={[styles.dateFilterText, { color: tokens.textPrimary }]}>
-                    {selectedDate
-                      ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(selectedDate)
-                      : 'Date'}
-                  </Text>
-                </Pressable>
+                <View style={styles.rangeInputs}>
+                  {(['from', 'to'] as const).map((target) => {
+                    const value = target === 'from' ? dateFromFilter : dateToFilter;
+                    const date = dateFromKey(value);
+                    return (
+                      <Pressable
+                        key={target}
+                        accessibilityRole="button"
+                        accessibilityLabel={target === 'from' ? 'Choose start date' : 'Choose end date'}
+                        onPress={() => openDatePicker(target)}
+                        style={[styles.dateFilter, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                        <SymbolView name={{ ios: 'calendar', android: 'calendar_month', web: 'calendar_month' }} tintColor={tokens.accentPrimary} size={16} />
+                        <Text numberOfLines={1} style={[styles.dateFilterText, { color: date ? tokens.textPrimary : tokens.textMuted }]}>
+                          {date
+                            ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(date)
+                            : target === 'from' ? 'From date' : 'To date'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               )}
-              {dateFilter ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="Clear date filter" onPress={() => setDateFilter(null)} style={[styles.clearDate, { backgroundColor: tokens.bgElevated }]}>
+              {dateFromFilter || dateToFilter ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Clear date range" onPress={() => { setDateFromFilter(''); setDateToFilter(''); }} style={[styles.clearDate, { backgroundColor: tokens.bgElevated }]}>
                   <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} tintColor={tokens.textMuted} size={15} />
                 </Pressable>
               ) : null}
@@ -370,7 +411,7 @@ export default function HistoryScreen() {
                   mode="date"
                   display="inline"
                   value={pickerDate}
-                  themeVariant={preference}
+                  themeVariant={resolvedTheme}
                   onChange={(_event, date) => {
                     if (date) setPickerDate(date);
                   }}
@@ -381,11 +422,11 @@ export default function HistoryScreen() {
                   </Pressable>
                   <Pressable
                     onPress={() => {
-                      setDateFilter(localDateKey(pickerDate));
+                      setRangeBoundary(pickerTarget, pickerDate);
                       setDatePickerVisible(false);
                     }}
                     style={styles.pickerAction}>
-                    <Text style={[styles.pickerActionText, { color: tokens.accentPrimary }]}>Apply date</Text>
+                    <Text style={[styles.pickerActionText, { color: tokens.accentPrimary }]}>Apply {pickerTarget === 'from' ? 'start' : 'end'}</Text>
                   </Pressable>
                 </View>
               </View>
@@ -637,8 +678,10 @@ const styles = StyleSheet.create({
   searchBox: { minHeight: 48, borderWidth: 1, borderRadius: 16, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 10 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 46, fontSize: 13 },
   filterToolbar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dateFilter: { minHeight: 40, maxWidth: 220, paddingHorizontal: 12, borderWidth: 1, borderRadius: 13, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  webDateFilter: { minHeight: 40, width: 190, paddingHorizontal: 12, borderWidth: 1, borderRadius: 13, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  rangeInputs: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 7 },
+  dateFilter: { flex: 1, minWidth: 0, minHeight: 40, paddingHorizontal: 9, borderWidth: 1, borderRadius: 13, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  webDateFilter: { flex: 1, minWidth: 0, minHeight: 40, paddingHorizontal: 8, borderWidth: 1, borderRadius: 13, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  rangeLabel: { fontSize: 10, fontWeight: '700' },
   webDateInput: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: '700' },
   dateFilterText: { fontSize: 12, fontWeight: '700' },
   clearDate: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },

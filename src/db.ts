@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
 
-import type { ThemePreference } from '@/constants/design-system';
+import type {
+  ThemePalette,
+  ThemePreference,
+} from '@/constants/design-system';
 
 export type AccountType = 'Cash' | 'E-Wallet' | 'Savings' | 'Bank';
 export type AccountTemplateGroup = 'Cash' | 'Digital banks & wallets' | 'Traditional banks';
@@ -207,6 +210,11 @@ export type UserMeta = {
   streakCount: number;
   lastActiveDate: string | null;
   themePreference: ThemePreference;
+  themePalette: ThemePalette;
+  dailyReminderEnabled: boolean;
+  dailyReminderHour: number;
+  dailyReminderMinute: number;
+  budgetAlertsEnabled: boolean;
   hideBalances: boolean;
   nickname: string | null;
 };
@@ -418,12 +426,34 @@ export async function initializeDatabase(db: SQLiteDatabase): Promise<void> {
       nickname TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS app_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      appearance_mode TEXT NOT NULL DEFAULT 'dark'
+        CHECK (appearance_mode IN ('dark', 'light', 'system')),
+      theme_palette TEXT NOT NULL DEFAULT 'forest'
+        CHECK (theme_palette IN ('forest', 'ocean', 'warm')),
+      daily_reminder_enabled INTEGER NOT NULL DEFAULT 0 CHECK (daily_reminder_enabled IN (0, 1)),
+      daily_reminder_hour INTEGER NOT NULL DEFAULT 20 CHECK (daily_reminder_hour BETWEEN 0 AND 23),
+      daily_reminder_minute INTEGER NOT NULL DEFAULT 0 CHECK (daily_reminder_minute BETWEEN 0 AND 59),
+      budget_alerts_enabled INTEGER NOT NULL DEFAULT 0 CHECK (budget_alerts_enabled IN (0, 1))
+    );
+
+    CREATE TABLE IF NOT EXISTS budget_alert_log (
+      category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+      period_start INTEGER NOT NULL,
+      threshold INTEGER NOT NULL CHECK (threshold IN (80, 100)),
+      notified_at INTEGER NOT NULL,
+      PRIMARY KEY (category_id, period_start, threshold)
+    );
+
     CREATE INDEX IF NOT EXISTS transactions_timestamp_type_idx
       ON transactions(timestamp, type);
     CREATE INDEX IF NOT EXISTS transactions_category_timestamp_idx
       ON transactions(category_id, timestamp);
 
     INSERT OR IGNORE INTO user_meta (id) VALUES (1);
+    INSERT OR IGNORE INTO app_settings (id, appearance_mode)
+    SELECT id, theme_preference FROM user_meta WHERE id = 1;
     PRAGMA user_version = 1;
   `);
 
@@ -1231,7 +1261,21 @@ export async function getRecentTransactions(
   }));
 }
 
-export async function getAllTransactions(db: SQLiteDatabase): Promise<HistoryTransaction[]> {
+export async function getAllTransactions(
+  db: SQLiteDatabase,
+  timestampRange?: { start: number; end: number }
+): Promise<HistoryTransaction[]> {
+  if (
+    timestampRange &&
+    (!Number.isSafeInteger(timestampRange.start) ||
+      !Number.isSafeInteger(timestampRange.end) ||
+      timestampRange.end <= timestampRange.start)
+  ) {
+    throw new Error('Transaction date range must be a valid, increasing timestamp range.');
+  }
+  const transactionRangeClause = timestampRange
+    ? 'WHERE t.timestamp >= ? AND t.timestamp < ?'
+    : '';
   const rows = await db.getAllAsync<{
     id: string;
     title: string;
@@ -1262,7 +1306,9 @@ export async function getAllTransactions(db: SQLiteDatabase): Promise<HistoryTra
      JOIN accounts a ON a.id = t.account_id
      LEFT JOIN categories c ON c.id = t.category_id
      LEFT JOIN accounts destination ON destination.id = t.transfer_account_id
-     ORDER BY t.timestamp DESC, t.id DESC`
+     ${transactionRangeClause}
+     ORDER BY t.timestamp DESC, t.id DESC`,
+    ...(timestampRange ? [timestampRange.start, timestampRange.end] : [])
   );
   const transactions: HistoryTransaction[] = rows.map((row) => ({
     id: row.id,
@@ -1296,7 +1342,9 @@ export async function getAllTransactions(db: SQLiteDatabase): Promise<HistoryTra
   }>(
     `SELECT id, name, type, bg_color, text_color, icon, balance_cents, created_at
      FROM accounts
-     WHERE is_template = 0 AND balance_cents <> 0`
+     WHERE is_template = 0 AND balance_cents <> 0
+       ${timestampRange ? 'AND created_at >= ? AND created_at < ?' : ''}`,
+    ...(timestampRange ? [timestampRange.start, timestampRange.end] : [])
   );
   for (const account of openingBalances) {
     transactions.push({
@@ -1323,6 +1371,59 @@ export async function getAllTransactions(db: SQLiteDatabase): Promise<HistoryTra
   return transactions.sort((first, second) =>
     second.timestamp - first.timestamp || second.id.localeCompare(first.id)
   );
+}
+
+export async function getTransactionsForMonth(
+  db: SQLiteDatabase,
+  year: number,
+  monthIndex: number
+): Promise<HistoryTransaction[]> {
+  if (!Number.isInteger(year) || year < 1 || year > 9999) {
+    throw new Error('Statement year is invalid.');
+  }
+  if (!Number.isInteger(monthIndex) || monthIndex < 0 || monthIndex > 11) {
+    throw new Error('Statement month is invalid.');
+  }
+  const start = new Date(year, monthIndex, 1).getTime();
+  const end = new Date(year, monthIndex + 1, 1).getTime();
+  return getAllTransactions(db, { start, end });
+}
+
+export async function resetFinancialData(db: SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`
+      DELETE FROM transactions;
+      DELETE FROM budgets;
+      DELETE FROM personal_goals;
+      DELETE FROM debts;
+      DELETE FROM accounts WHERE is_template = 0;
+      DELETE FROM categories WHERE is_template = 0;
+      DELETE FROM hidden_category_templates;
+      DELETE FROM budget_alert_log;
+      DELETE FROM wallet_account_order;
+      UPDATE accounts SET balance_cents = 0, is_archived = 0, exclude_from_net_worth = 0;
+    `);
+  });
+  notifyLiveQueries();
+}
+
+export async function claimBudgetAlert(
+  db: SQLiteDatabase,
+  categoryId: string,
+  interval: BudgetInterval,
+  threshold: 80 | 100,
+  now: Date = new Date()
+): Promise<boolean> {
+  const periodStart = getIntervalBounds(interval, now).start;
+  const result = await db.runAsync(
+    `INSERT OR IGNORE INTO budget_alert_log (category_id, period_start, threshold, notified_at)
+     VALUES (?, ?, ?, ?)`,
+    categoryId,
+    periodStart,
+    threshold,
+    now.getTime()
+  );
+  return result.changes > 0;
 }
 
 export async function getAccountTransactions(
@@ -1591,17 +1692,34 @@ export async function getUserMeta(db: SQLiteDatabase): Promise<UserMeta> {
   const row = await db.getFirstAsync<{
     streak_count: number;
     last_active_date: string | null;
-    theme_preference: ThemePreference;
+    appearance_mode: ThemePreference;
+    theme_palette: ThemePalette;
+    daily_reminder_enabled: number;
+    daily_reminder_hour: number;
+    daily_reminder_minute: number;
+    budget_alerts_enabled: number;
     hide_balances: number;
     nickname: string | null;
-  }>('SELECT streak_count, last_active_date, theme_preference, hide_balances, nickname FROM user_meta WHERE id = 1');
+  }>(
+    `SELECT m.streak_count, m.last_active_date,
+            s.appearance_mode, s.theme_palette, s.daily_reminder_enabled,
+            s.daily_reminder_hour, s.daily_reminder_minute, s.budget_alerts_enabled,
+            m.hide_balances, m.nickname
+     FROM user_meta m CROSS JOIN app_settings s
+     WHERE m.id = 1 AND s.id = 1`
+  );
   if (!row) {
     throw new Error('User preferences are missing; initialize the Sinop database first.');
   }
   return {
     streakCount: row.streak_count,
     lastActiveDate: row.last_active_date,
-    themePreference: row.theme_preference,
+    themePreference: row.appearance_mode,
+    themePalette: row.theme_palette,
+    dailyReminderEnabled: row.daily_reminder_enabled === 1,
+    dailyReminderHour: row.daily_reminder_hour,
+    dailyReminderMinute: row.daily_reminder_minute,
+    budgetAlertsEnabled: row.budget_alerts_enabled === 1,
     hideBalances: row.hide_balances === 1,
     nickname: row.nickname,
   };
@@ -2258,6 +2376,8 @@ export async function updateUserMeta(
 ): Promise<void> {
   const assignments: string[] = [];
   const values: (string | number | null)[] = [];
+  const settingAssignments: string[] = [];
+  const settingValues: (string | number | null)[] = [];
 
   if (updates.streakCount !== undefined) {
     if (!Number.isInteger(updates.streakCount) || updates.streakCount < 0) {
@@ -2271,8 +2391,42 @@ export async function updateUserMeta(
     values.push(updates.lastActiveDate);
   }
   if (updates.themePreference !== undefined) {
+    if (!['dark', 'light', 'system'].includes(updates.themePreference)) {
+      throw new Error('Theme preference must be dark, light, or system.');
+    }
     assignments.push('theme_preference = ?');
-    values.push(updates.themePreference);
+    values.push(updates.themePreference === 'light' ? 'light' : 'dark');
+    settingAssignments.push('appearance_mode = ?');
+    settingValues.push(updates.themePreference);
+  }
+  if (updates.themePalette !== undefined) {
+    if (!['forest', 'ocean', 'warm'].includes(updates.themePalette)) {
+      throw new Error('Theme palette is not supported.');
+    }
+    settingAssignments.push('theme_palette = ?');
+    settingValues.push(updates.themePalette);
+  }
+  if (updates.dailyReminderEnabled !== undefined) {
+    settingAssignments.push('daily_reminder_enabled = ?');
+    settingValues.push(updates.dailyReminderEnabled ? 1 : 0);
+  }
+  if (updates.dailyReminderHour !== undefined) {
+    if (!Number.isInteger(updates.dailyReminderHour) || updates.dailyReminderHour < 0 || updates.dailyReminderHour > 23) {
+      throw new Error('Reminder hour must be between 0 and 23.');
+    }
+    settingAssignments.push('daily_reminder_hour = ?');
+    settingValues.push(updates.dailyReminderHour);
+  }
+  if (updates.dailyReminderMinute !== undefined) {
+    if (!Number.isInteger(updates.dailyReminderMinute) || updates.dailyReminderMinute < 0 || updates.dailyReminderMinute > 59) {
+      throw new Error('Reminder minute must be between 0 and 59.');
+    }
+    settingAssignments.push('daily_reminder_minute = ?');
+    settingValues.push(updates.dailyReminderMinute);
+  }
+  if (updates.budgetAlertsEnabled !== undefined) {
+    settingAssignments.push('budget_alerts_enabled = ?');
+    settingValues.push(updates.budgetAlertsEnabled ? 1 : 0);
   }
   if (updates.hideBalances !== undefined) {
     assignments.push('hide_balances = ?');
@@ -2285,11 +2439,21 @@ export async function updateUserMeta(
     assignments.push('nickname = ?');
     values.push(nickname);
   }
-  if (assignments.length === 0) {
+  if (assignments.length === 0 && settingAssignments.length === 0) {
     return;
   }
 
-  await db.runAsync(`UPDATE user_meta SET ${assignments.join(', ')} WHERE id = 1`, values);
+  await db.withTransactionAsync(async () => {
+    if (assignments.length > 0) {
+      await db.runAsync(`UPDATE user_meta SET ${assignments.join(', ')} WHERE id = 1`, values);
+    }
+    if (settingAssignments.length > 0) {
+      await db.runAsync(
+        `UPDATE app_settings SET ${settingAssignments.join(', ')} WHERE id = 1`,
+        settingValues
+      );
+    }
+  });
   notifyLiveQueries();
 }
 
