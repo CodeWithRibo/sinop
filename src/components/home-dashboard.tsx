@@ -236,7 +236,7 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
               { backgroundColor: tokens.bgElevated, borderColor: tokens.border },
             ]}>
             <Image
-              source={require('../../assets/images/sinop.jpg')}
+              source={require('../../assets/images/sinop.png')}
               accessibilityLabel="Sinop logo"
               resizeMode="contain"
               style={styles.brandMark}
