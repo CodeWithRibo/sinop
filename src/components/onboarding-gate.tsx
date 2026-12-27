@@ -61,7 +61,7 @@ export function OnboardingGate({ children }: PropsWithChildren) {
       <View style={[styles.screen, { backgroundColor: tokens.bgApp }]}>
         <Animated.Image
           accessibilityLabel="Sinop"
-          source={require('../../assets/images/sinop.jpg')}
+          source={require('../../assets/images/sinop.png')}
           resizeMode="contain"
           style={[styles.loadingLogo, { transform: [{ scale: pulse }] }]}
         />
@@ -74,7 +74,7 @@ export function OnboardingGate({ children }: PropsWithChildren) {
   if (userMeta.error || !userMeta.data) {
     return (
       <View style={[styles.screen, { backgroundColor: tokens.bgApp }]}>
-        <Image source={require('../../assets/images/sinop.jpg')} resizeMode="contain" style={styles.formLogo} />
+        <Image source={require('../../assets/images/sinop.png')} resizeMode="contain" style={styles.formLogo} />
         <Text style={[styles.title, { color: tokens.textPrimary }]}>Sinop could not load</Text>
         <Text style={[styles.description, { color: tokens.textMuted }]}>
           {userMeta.error?.message ?? 'Your local profile is unavailable.'}
@@ -92,7 +92,7 @@ export function OnboardingGate({ children }: PropsWithChildren) {
       <View style={styles.form}>
         <Animated.Image
           accessibilityLabel="Sinop"
-          source={require('../../assets/images/sinop.jpg')}
+          source={require('../../assets/images/sinop.png')}
           resizeMode="contain"
           style={[styles.formLogo, { transform: [{ scale: pulse }] }]}
         />
