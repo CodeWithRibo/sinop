@@ -10,6 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useDesignSystem } from '@/components/design-system-provider';
@@ -197,7 +198,8 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
             </Text>
           ) : null}
 
-          <View
+          <Animated.View
+            entering={FadeInDown.duration(320).delay(60)}
             style={[
               styles.netWorthCard,
               { backgroundColor: tokens.bgCard, borderColor: tokens.border },
@@ -225,9 +227,10 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
                   : 'Add an account to see your full picture'}
               </Text>
             </View>
-          </View>
+          </Animated.View>
 
-          <View
+          <Animated.View
+            entering={FadeInDown.duration(320).delay(120)}
             style={[
               styles.brandCard,
               { backgroundColor: tokens.bgElevated, borderColor: tokens.border },
@@ -247,9 +250,10 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
                 Build better money habits, one day at a time.
               </Text>
             </View>
-          </View>
+          </Animated.View>
 
-          <View
+          <Animated.View
+            entering={FadeInDown.duration(320).delay(180)}
             style={[
               styles.spendingCard,
               { backgroundColor: tokens.bgCard, borderColor: tokens.border },
@@ -316,7 +320,7 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
                 hideBalances={hideBalances}
               />
             )}
-          </View>
+          </Animated.View>
 
           <View style={styles.activityHeading}>
             <View>

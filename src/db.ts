@@ -227,6 +227,30 @@ export type LiveQueryState<T> = {
 
 type LiveQueryListener = () => void;
 const liveQueryListeners = new Set<LiveQueryListener>();
+const transactionQueues = new WeakMap<SQLiteDatabase, Promise<void>>();
+
+async function runInTransaction(
+  db: SQLiteDatabase,
+  task: () => Promise<void>
+): Promise<void> {
+  const previous = transactionQueues.get(db) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const next = previous.then(() => current);
+  transactionQueues.set(db, next);
+
+  await previous;
+  try {
+    await db.withTransactionAsync(task);
+  } finally {
+    release();
+    if (transactionQueues.get(db) === next) {
+      transactionQueues.delete(db);
+    }
+  }
+}
 
 const ACCOUNT_TEMPLATES: AccountTemplate[] = [
   {
@@ -457,7 +481,7 @@ export async function initializeDatabase(db: SQLiteDatabase): Promise<void> {
     PRAGMA user_version = 1;
   `);
 
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     await db.runAsync(
       `DELETE FROM transactions
        WHERE id IN (
@@ -766,11 +790,22 @@ export async function getDailyBalanceTrend(
   const end = new Date(now);
   end.setHours(0, 0, 0, 0);
   end.setDate(end.getDate() + 1);
-  const [baseRow, priorRow, transactions] = await Promise.all([
+  const [baseRow, newAccounts, priorRow, transactions] = await Promise.all([
     db.getFirstAsync<{ amount_cents: number }>(
       `SELECT COALESCE(SUM(balance_cents), 0) AS amount_cents
        FROM accounts
-       WHERE is_template = 0 AND is_archived = 0 AND exclude_from_net_worth = 0`
+       WHERE is_template = 0 AND is_archived = 0 AND exclude_from_net_worth = 0
+         AND created_at < ?`,
+      firstDay.getTime()
+    ),
+    db.getAllAsync<{ created_at: number; balance_cents: number }>(
+      `SELECT created_at, balance_cents
+       FROM accounts
+       WHERE is_template = 0 AND is_archived = 0 AND exclude_from_net_worth = 0
+         AND created_at >= ? AND created_at < ?
+       ORDER BY created_at`,
+      firstDay.getTime(),
+      end.getTime()
     ),
     db.getFirstAsync<{ amount_cents: number }>(
       `SELECT COALESCE(SUM(amount_cents), 0) AS amount_cents
@@ -833,11 +868,19 @@ export async function getDailyBalanceTrend(
 
   let balance = (baseRow?.amount_cents ?? 0) + (priorRow?.amount_cents ?? 0);
   let transactionIndex = 0;
+  let newAccountIndex = 0;
   return Array.from({ length: 7 }, (_, index) => {
     const dayStart = new Date(firstDay);
     dayStart.setDate(firstDay.getDate() + index);
     const dayEnd = new Date(dayStart);
     dayEnd.setDate(dayEnd.getDate() + 1);
+    while (
+      newAccountIndex < newAccounts.length &&
+      newAccounts[newAccountIndex].created_at < dayEnd.getTime()
+    ) {
+      balance += newAccounts[newAccountIndex].balance_cents;
+      newAccountIndex += 1;
+    }
     let incomingCents = 0;
     let spentCents = 0;
     while (
@@ -960,7 +1003,7 @@ export async function saveWalletAccountOrder(
   if (new Set(accountIds).size !== accountIds.length) {
     throw new Error('Account order cannot contain duplicate accounts.');
   }
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     await db.runAsync('DELETE FROM wallet_account_order');
     for (const [position, accountId] of accountIds.entries()) {
       await db.runAsync(
@@ -1390,7 +1433,7 @@ export async function getTransactionsForMonth(
 }
 
 export async function resetFinancialData(db: SQLiteDatabase): Promise<void> {
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     await db.execAsync(`
       DELETE FROM transactions;
       DELETE FROM budgets;
@@ -1810,7 +1853,7 @@ export async function updateAccount(
     throw new Error('Enter a valid current balance.');
   }
   const desiredBalance = account.openingBalanceCents;
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     const activity = await db.getFirstAsync<{ net_cents: number }>(
       `SELECT COALESCE(SUM(
          CASE
@@ -1880,7 +1923,7 @@ export async function setAccountExcludedFromNetWorth(
 }
 
 export async function deleteAccount(db: SQLiteDatabase, accountId: string): Promise<void> {
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     const account = await db.getFirstAsync<{ id: string }>(
       'SELECT id FROM accounts WHERE id = ? AND is_template = 0',
       accountId
@@ -1937,7 +1980,7 @@ export async function updateCategory(
 }
 
 export async function deleteCategory(db: SQLiteDatabase, categoryId: string): Promise<void> {
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     const category = await db.getFirstAsync<{ is_template: number }>(
       'SELECT is_template FROM categories WHERE id = ?',
       categoryId
@@ -2259,7 +2302,7 @@ export async function saveBudget(
     uniqueCategoryIds.add(limit.categoryId);
   }
 
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     const existing = await db.getFirstAsync<{ id: string }>(
       'SELECT id FROM budgets WHERE month = ?',
       month
@@ -2318,7 +2361,7 @@ export async function saveCategoryBudget(
   );
   if (!category) throw new Error('Category was not found.');
 
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     const existing = await db.getFirstAsync<{ id: string }>(
       'SELECT id FROM budgets WHERE month = ?',
       month
@@ -2443,7 +2486,7 @@ export async function updateUserMeta(
     return;
   }
 
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     if (assignments.length > 0) {
       await db.runAsync(`UPDATE user_meta SET ${assignments.join(', ')} WHERE id = 1`, values);
     }

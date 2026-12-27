@@ -44,7 +44,7 @@ export default function AppTabsContent() {
   return (
     <View style={[styles.root, { backgroundColor: tokens.bgApp }]}>
       <View style={styles.route}>
-        <Stack screenOptions={{ headerShown: false }} />
+        <Stack screenOptions={{ headerShown: false, animation: 'fade' }} />
       </View>
       {!isSettingsRoute ? (
         <>

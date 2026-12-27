@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  FadeInDown,
   Layout,
   cancelAnimation,
   runOnJS,
@@ -63,7 +64,7 @@ const MASKED_BALANCE = '••••••';
 
 export default function WalletScreen() {
   const db = useSQLiteContext();
-  const { tokens, hideBalances } = useDesignSystem();
+  const { tokens, hideBalances, setHideBalances } = useDesignSystem();
   const { showToast } = useToast();
   const accounts = useAccountsWithBalances();
   const netWorth = useNetWorth();
@@ -274,8 +275,12 @@ export default function WalletScreen() {
             </AppButton>
           </View>
 
-          <View style={[styles.netWorthCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
-            <View style={styles.netWorthCopy}>
+          <Animated.View entering={FadeInDown.duration(300).delay(60)} style={[styles.netWorthCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={hideBalances ? 'Show net worth balance' : 'Hide net worth balance'}
+              onPress={() => void setHideBalances(!hideBalances)}
+              style={styles.netWorthCopy}>
               <Text style={[styles.eyebrow, { color: tokens.textMuted }]}>TOTAL NET WORTH</Text>
               {netWorth.error ? (
                 <Text accessibilityRole="alert" style={[styles.errorText, { color: tokens.statusExpense }]}>
@@ -289,17 +294,26 @@ export default function WalletScreen() {
               <Text style={[styles.netWorthCaption, { color: tokens.textMuted }]}>
                 Across {netWorth.data?.accountCount ?? 0} {netWorth.data?.accountCount === 1 ? 'account' : 'accounts'}
               </Text>
-            </View>
-            <View style={[styles.netWorthIcon, { backgroundColor: tokens.bgElevated }]}>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={hideBalances ? 'Show balances' : 'Hide balances'}
+              onPress={() => void setHideBalances(!hideBalances)}
+              hitSlop={8}
+              style={[styles.netWorthIcon, { backgroundColor: tokens.bgElevated }]}>
               <SymbolView
-                name={{ ios: 'chart.line.uptrend.xyaxis', android: 'monitoring', web: 'monitoring' }}
+                name={{
+                  ios: hideBalances ? 'eye.slash.fill' : 'eye.fill',
+                  android: hideBalances ? 'visibility_off' : 'visibility',
+                  web: hideBalances ? 'visibility_off' : 'visibility',
+                }}
                 tintColor={tokens.accentPrimary}
-                size={24}
+                size={22}
               />
-            </View>
-          </View>
+            </Pressable>
+          </Animated.View>
 
-          <View style={[styles.balanceCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+          <Animated.View entering={FadeInDown.duration(300).delay(120)} style={[styles.balanceCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
             <View style={styles.sectionHeading}>
               <View>
                 <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>Daily balances</Text>
@@ -321,7 +335,7 @@ export default function WalletScreen() {
                 displayAmount={displayAmount}
               />
             )}
-          </View>
+          </Animated.View>
 
           <View style={styles.accountHeading}>
             <View style={styles.accountHeadingCopy}>
@@ -759,6 +773,7 @@ function DailyBalanceChart({
   tokens: ReturnType<typeof useDesignSystem>['tokens'];
   displayAmount: (cents: number) => string;
 }) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
   if (!data.length) {
     return <Text style={[styles.emptyCopy, { color: tokens.textMuted }]}>No daily balance history yet.</Text>;
   }
@@ -766,18 +781,112 @@ function DailyBalanceChart({
   const min = Math.min(...amounts);
   const max = Math.max(...amounts);
   const range = max - min;
+  const activeItem = activeIndex !== null ? data[activeIndex] ?? null : null;
+  const todayItem = data.at(-1);
+  const yesterdayItem = data.length >= 2 ? data.at(-2) : undefined;
+  const todayIncome = todayItem?.incomingCents ?? 0;
+  const yesterdayIncome = yesterdayItem?.incomingCents ?? 0;
+  const incomeDelta = todayIncome - yesterdayIncome;
+  const incomeDeltaColor =
+    incomeDelta > 0
+      ? tokens.statusIncome
+      : incomeDelta < 0
+        ? tokens.statusExpense
+        : tokens.textMuted;
 
   return (
     <View
       accessibilityLabel={hideBalances ? 'Daily balances hidden' : 'Daily balance trend for the last seven days'}
       style={styles.balanceChart}>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          backgroundColor: tokens.bgElevated,
+          borderRadius: 12,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: tokens.border,
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          gap: 8,
+        }}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.flowColumnLabel, { color: tokens.textMuted, textAlign: 'left' }]}>
+            INCOME TODAY
+          </Text>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: tokens.statusIncome, marginTop: 2 }}>
+            {hideBalances ? MASKED_BALANCE : `+${displayAmount(todayIncome)}`}
+          </Text>
+        </View>
+        <View style={{ flex: 1, alignItems: 'center' }}>
+          <Text style={[styles.flowColumnLabel, { color: tokens.textMuted, textAlign: 'center' }]}>
+            YESTERDAY
+          </Text>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: tokens.textPrimary, marginTop: 2 }}>
+            {hideBalances ? MASKED_BALANCE : displayAmount(yesterdayIncome)}
+          </Text>
+        </View>
+        <View style={{ flex: 1, alignItems: 'flex-end' }}>
+          <Text style={[styles.flowColumnLabel, { color: tokens.textMuted, textAlign: 'right' }]}>
+            VS YESTERDAY
+          </Text>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: incomeDeltaColor, marginTop: 2 }}>
+            {hideBalances
+              ? MASKED_BALANCE
+              : `${incomeDelta >= 0 ? '+' : '−'}${displayAmount(Math.abs(incomeDelta))}`}
+          </Text>
+        </View>
+      </View>
+
+      {activeItem ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            backgroundColor: tokens.bgApp,
+            borderRadius: 10,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.border,
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+          }}>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: tokens.textPrimary }}>
+            {activeIndex === data.length - 1 ? 'Today' : fullDayLabel(activeItem.dateKey)}
+          </Text>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: tokens.statusIncome }}>
+            Income: {hideBalances ? MASKED_BALANCE : `+${displayAmount(activeItem.incomingCents)}`}
+          </Text>
+          <Text style={{ fontSize: 11, fontWeight: '600', color: tokens.textMuted }}>
+            Bal: {hideBalances ? MASKED_BALANCE : displayAmount(activeItem.balanceCents)}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.balanceBars}>
         {data.map((item, index) => {
           const height = hideBalances ? 27 : 14 + (range === 0 ? 0.6 : (item.balanceCents - min) / range) * 36;
           const isToday = index === data.length - 1;
+          const isSelected = activeIndex === index;
           return (
-            <View key={item.dateKey} style={styles.balanceColumn}>
-              <View style={[styles.balanceBarTrack, { backgroundColor: tokens.bgElevated }]}>
+            <Pressable
+              key={item.dateKey}
+              accessibilityRole="button"
+              accessibilityLabel={`${isToday ? 'Today' : fullDayLabel(item.dateKey)} income ${displayAmount(item.incomingCents)}`}
+              onPress={() => setActiveIndex((current) => (current === index ? null : index))}
+              onHoverIn={() => setActiveIndex(index)}
+              onHoverOut={() => setActiveIndex(null)}
+              style={styles.balanceColumn}>
+              <View
+                style={[
+                  styles.balanceBarTrack,
+                  {
+                    backgroundColor: tokens.bgElevated,
+                    borderWidth: isSelected ? 1 : 0,
+                    borderColor: isSelected ? tokens.accentPrimary : 'transparent',
+                  },
+                ]}>
                 <View
                   style={[
                     styles.balanceBar,
@@ -785,25 +894,26 @@ function DailyBalanceChart({
                       height,
                       backgroundColor: hideBalances
                         ? tokens.border
-                        : isToday
+                        : isSelected || isToday
                           ? tokens.accentPrimary
                           : `${tokens.accentPrimary}80`,
                     },
                   ]}
                 />
               </View>
-              <Text style={[styles.balanceDay, { color: isToday ? tokens.textPrimary : tokens.textMuted }]}>
+              <Text style={[styles.balanceDay, { color: isSelected || isToday ? tokens.textPrimary : tokens.textMuted }]}>
                 {item.label}
               </Text>
-            </View>
+            </Pressable>
           );
         })}
       </View>
       <View style={[styles.flowBreakdown, { borderTopColor: tokens.border }]}>
         <View style={styles.flowLabels}>
-          <Text style={[styles.flowColumnLabel, { color: tokens.textMuted }]}>DAY</Text>
+          <Text style={[styles.flowColumnLabel, { color: tokens.textMuted, textAlign: 'left' }]}>DAY</Text>
           <Text style={[styles.flowColumnLabel, { color: tokens.statusIncome }]}>INCOMING</Text>
           <Text style={[styles.flowColumnLabel, { color: tokens.statusExpense }]}>SPENT</Text>
+          <Text style={[styles.flowColumnLabel, { color: tokens.textPrimary }]}>BALANCE</Text>
         </View>
         {data.map((item, index) => (
           <View
@@ -823,6 +933,9 @@ function DailyBalanceChart({
             </Text>
             <Text style={[styles.flowAmount, { color: tokens.statusExpense }]}>
               {hideBalances ? MASKED_BALANCE : displayAmount(item.spentCents)}
+            </Text>
+            <Text style={[styles.flowAmount, { color: tokens.textPrimary }]}>
+              {hideBalances ? MASKED_BALANCE : displayAmount(item.balanceCents)}
             </Text>
           </View>
         ))}

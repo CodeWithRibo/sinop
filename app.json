@@ -2,9 +2,9 @@
   "expo": {
     "name": "Sinop",
     "slug": "sinopX",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/sinop.jpg",
     "scheme": "sinopx",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -14,8 +14,8 @@
       "package": "com.sinopx.finance",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/images/android-icon-foreground-sinop.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
@@ -52,6 +52,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/sinop.jpg",
           "enableRemoteNotifications": false
         }
       ],

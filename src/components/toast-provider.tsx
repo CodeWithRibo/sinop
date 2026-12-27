@@ -1,5 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView } from 'expo-symbols';
 
@@ -12,6 +18,7 @@ type ToastContextValue = {
 };
 
 const ToastContext = createContext<ToastContextValue | null>(null);
+const TOAST_DURATION_MS = 2500;
 
 export function ToastProvider({ children }: PropsWithChildren) {
   const { tokens } = useDesignSystem();
@@ -19,21 +26,45 @@ export function ToastProvider({ children }: PropsWithChildren) {
   const [toast, setToast] = useState<ToastState>(null);
   const nextId = useRef(0);
   const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const translateY = useSharedValue(-120);
+  const opacity = useSharedValue(0);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: translateY.value }],
+  }));
 
   const dismiss = useCallback(() => {
     if (dismissTimer.current) clearTimeout(dismissTimer.current);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
     dismissTimer.current = null;
-    setToast(null);
-  }, []);
+    translateY.value = withTiming(-120, { duration: 220 });
+    opacity.value = withTiming(0, { duration: 200 });
+    hideTimer.current = setTimeout(() => {
+      setToast(null);
+      hideTimer.current = null;
+    }, 230);
+  }, [opacity, translateY]);
 
-  const showToast = useCallback((message: string, kind: ToastKind = 'success') => {
-    if (dismissTimer.current) clearTimeout(dismissTimer.current);
-    setToast({ id: ++nextId.current, message, kind });
-    dismissTimer.current = setTimeout(() => setToast(null), 2100);
-  }, []);
+  const showToast = useCallback(
+    (message: string, kind: ToastKind = 'success') => {
+      if (dismissTimer.current) clearTimeout(dismissTimer.current);
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+      setToast({ id: ++nextId.current, message, kind });
+      translateY.value = withSpring(0, { damping: 18, stiffness: 180 });
+      opacity.value = withTiming(1, { duration: 180 });
+      dismissTimer.current = setTimeout(() => {
+        dismiss();
+      }, TOAST_DURATION_MS);
+    },
+    [dismiss, opacity, translateY]
+  );
 
   useEffect(() => () => {
     if (dismissTimer.current) clearTimeout(dismissTimer.current);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
   }, []);
 
   const isExpense = toast?.kind === 'error' || toast?.kind === 'expense';
@@ -42,54 +73,52 @@ export function ToastProvider({ children }: PropsWithChildren) {
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
-      <Modal
-        visible={toast !== null}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={dismiss}>
-        <View pointerEvents="box-none" style={styles.modalHost}>
-          {toast ? (
-            <View pointerEvents="box-none" style={[styles.host, { top: insets.top + 10 }]}>
-              <View style={[styles.toast, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
-                <Pressable
-                  accessibilityRole="alert"
-                  accessibilityLabel={toast.message}
-                  onPress={dismiss}
-                  style={styles.toastBody}>
-                  <View style={[styles.icon, { backgroundColor: tokens.bgElevated }]}>
-                    <SymbolView
-                      name={
-                        isExpense
-                          ? { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }
-                          : { ios: 'checkmark', android: 'check', web: 'check' }
-                      }
-                      tintColor={color}
-                      size={17}
-                    />
-                  </View>
-                  <Text numberOfLines={2} style={[styles.message, { color: tokens.textPrimary }]}>
-                    {toast.message}
-                  </Text>
-                  <View style={[styles.status, { backgroundColor: color }]} />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Dismiss notification"
-                  onPress={dismiss}
-                  hitSlop={8}
-                  style={styles.closeButton}>
-                  <SymbolView
-                    name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                    tintColor={tokens.textMuted}
-                    size={15}
-                  />
-                </Pressable>
+      {toast ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.host, { top: insets.top + 10 }]}>
+          <Animated.View
+            style={[
+              styles.toast,
+              { backgroundColor: tokens.bgCard, borderColor: tokens.border },
+              animatedStyle,
+            ]}>
+            <Pressable
+              accessibilityRole="alert"
+              accessibilityLabel={toast.message}
+              onPress={dismiss}
+              style={styles.toastBody}>
+              <View style={[styles.icon, { backgroundColor: tokens.bgElevated }]}>
+                <SymbolView
+                  name={
+                    isExpense
+                      ? { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }
+                      : { ios: 'checkmark', android: 'check', web: 'check' }
+                  }
+                  tintColor={color}
+                  size={17}
+                />
               </View>
-            </View>
-          ) : null}
+              <Text numberOfLines={2} style={[styles.message, { color: tokens.textPrimary }]}>
+                {toast.message}
+              </Text>
+              <View style={[styles.status, { backgroundColor: color }]} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss notification"
+              onPress={dismiss}
+              hitSlop={8}
+              style={styles.closeButton}>
+              <SymbolView
+                name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                tintColor={tokens.textMuted}
+                size={15}
+              />
+            </Pressable>
+          </Animated.View>
         </View>
-      </Modal>
+      ) : null}
     </ToastContext.Provider>
   );
 }
@@ -101,14 +130,12 @@ export function useToast(): ToastContextValue {
 }
 
 const styles = StyleSheet.create({
-  modalHost: {
-    flex: 1,
-  },
   host: {
     position: 'absolute',
     left: 16,
     right: 16,
     zIndex: 10000,
+    elevation: 20,
     alignItems: 'center',
   },
   toast: {

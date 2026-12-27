@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/app-button';
 import { useDesignSystem } from '@/components/design-system-provider';
+import { NumericCalculatorPad } from '@/components/numeric-calculator-pad';
 import { SegmentedControl } from '@/components/segmented-control';
 import { useToast } from '@/components/toast-provider';
 import { getAccountIconImageUri, getAccountIconSymbol } from '@/constants/account-icons';
@@ -33,11 +34,16 @@ import {
 } from '@/db';
 import { persistTransactionImage } from '@/utils/transaction-image-storage';
 
+type QuickTransactionMode = TransactionType | 'adjust';
+
 const transactionTypes = [
   { label: 'Expense', value: 'expense' },
   { label: 'Income', value: 'income' },
   { label: 'Transfer', value: 'transfer' },
+  { label: 'Adjust', value: 'adjust' },
 ] as const;
+
+const INCOME_PRESET_NOTES = ['TIP', 'Delivery Fee', 'Commission', 'Bonus'] as const;
 
 function formatAmountInput(value: string): string {
   const sanitized = value.replace(/[^\d.]/g, '');
@@ -143,12 +149,12 @@ function QuickTransactionForm({
   const { tokens, hideBalances } = useDesignSystem();
   const { showToast } = useToast();
   const accounts = useAccountsWithBalances();
-  const [type, setType] = useState<TransactionType>(
+  const [type, setType] = useState<QuickTransactionMode>(
     initialTransaction?.type === 'beginning_balance'
       ? 'income'
       : initialTransaction?.type ?? 'expense'
   );
-  const categories = useCategories(type === 'transfer' ? 'expense' : type);
+  const categories = useCategories(type === 'income' ? 'income' : 'expense');
   const [note, setNote] = useState(
     initialTransaction
       ? mode === 'duplicate'
@@ -184,6 +190,7 @@ function QuickTransactionForm({
   const [accountPickerVisible, setAccountPickerVisible] = useState(false);
   const [categoryExpanded, setCategoryExpanded] = useState(false);
   const [datePickerMode, setDatePickerMode] = useState<'date' | 'time' | null>(null);
+  const [keypadVisible, setKeypadVisible] = useState(false);
   const insets = useSafeAreaInsets();
 
   const availableAccounts = (accounts.data ?? []).filter((account) => !account.isArchived);
@@ -212,13 +219,20 @@ function QuickTransactionForm({
   };
   const amountValue = Number(amount.trim().replace(/,/g, ''));
   const amountCents = Math.round(amountValue * 100);
+  const adjustDiffCents =
+    type === 'adjust' && selectedAccount ? amountCents - selectedAccount.balanceCents : 0;
   const canSave =
     Boolean(selectedAccountId) &&
     (type !== 'transfer' ||
       Boolean(selectedTransferAccountId && selectedTransferAccountId !== selectedAccountId)) &&
-    Number.isFinite(amountValue) &&
-    amountValue > 0 &&
-    Number.isSafeInteger(amountCents) &&
+    (type === 'adjust'
+      ? Number.isFinite(amountValue) &&
+        amountValue >= 0 &&
+        Number.isSafeInteger(amountCents) &&
+        adjustDiffCents !== 0
+      : Number.isFinite(amountValue) &&
+        amountValue > 0 &&
+        Number.isSafeInteger(amountCents)) &&
     !saving;
 
   const save = async () => {
@@ -226,16 +240,26 @@ function QuickTransactionForm({
     setSaving(true);
     setError(null);
     try {
+      const effectiveType: TransactionType =
+        type === 'adjust' ? (adjustDiffCents >= 0 ? 'income' : 'expense') : type;
+      const effectiveAmountCents =
+        type === 'adjust' ? Math.abs(adjustDiffCents) : amountCents;
       const transactionData = {
         accountId: selectedAccountId,
-        transferAccountId: type === 'transfer' ? selectedTransferAccountId : null,
-        categoryId: type === 'transfer' ? null : selectedCategoryId,
+        transferAccountId: effectiveType === 'transfer' ? selectedTransferAccountId : null,
+        categoryId: type === 'adjust' || effectiveType === 'transfer' ? null : selectedCategoryId,
         title:
           note.trim() ||
-          selectedCategory?.name ||
-          (type === 'transfer' ? 'Transfer' : type === 'income' ? 'Income' : 'Expense'),
-        amountCents,
-        type,
+          (type === 'adjust'
+            ? 'Balance Adjustment'
+            : selectedCategory?.name ||
+              (effectiveType === 'transfer'
+                ? 'Transfer'
+                : effectiveType === 'income'
+                  ? 'Income'
+                  : 'Expense')),
+        amountCents: effectiveAmountCents,
+        type: effectiveType,
         timestamp: loggedAt.getTime(),
         imageUri,
       };
@@ -243,15 +267,17 @@ function QuickTransactionForm({
         await updateTransaction(db, initialTransaction.id, transactionData);
         showToast(
           'Transaction updated.',
-          type === 'income' ? 'income' : type === 'expense' ? 'expense' : 'success'
+          effectiveType === 'income' ? 'income' : effectiveType === 'expense' ? 'expense' : 'success'
         );
       } else {
         await createTransaction(db, transactionData);
         showToast(
           mode === 'duplicate'
             ? 'Transaction duplicated.'
-            : `${type === 'income' ? 'Income' : type === 'expense' ? 'Expense' : 'Transfer'} added.`,
-          type === 'income' ? 'income' : type === 'expense' ? 'expense' : 'success'
+            : type === 'adjust'
+              ? 'Balance adjusted.'
+              : `${effectiveType === 'income' ? 'Income' : effectiveType === 'expense' ? 'Expense' : 'Transfer'} added.`,
+          effectiveType === 'income' ? 'income' : effectiveType === 'expense' ? 'expense' : 'success'
         );
       }
       onClose();
@@ -394,8 +420,14 @@ function QuickTransactionForm({
               showsVerticalScrollIndicator={false}
               style={styles.formScroll}
               contentContainerStyle={styles.formContent}>
-              <Text style={[styles.fieldLabel, { color: tokens.textMuted }]}>AMOUNT</Text>
-              <View style={[styles.amountInputWrap, { backgroundColor: tokens.bgCard }]}>
+              <Text style={[styles.fieldLabel, { color: tokens.textMuted }]}>
+                {type === 'adjust' ? 'NEW BALANCE' : 'AMOUNT'}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Amount in Philippine pesos"
+                onPress={() => setKeypadVisible(true)}
+                style={[styles.amountInputWrap, { backgroundColor: tokens.bgCard }]}>
                 <View style={styles.currencySelector}>
                   <Text style={[styles.currencyPrefix, { color: tokens.textMuted }]}>₱</Text>
                   <SymbolView
@@ -404,24 +436,24 @@ function QuickTransactionForm({
                     size={14}
                   />
                 </View>
-                <TextInput
-                  accessibilityLabel="Amount in Philippine pesos"
-                  keyboardType="decimal-pad"
-                  onChangeText={(text) => setAmount(formatAmountInput(text))}
-                  placeholder="0"
-                  placeholderTextColor={tokens.textMuted}
-                  returnKeyType="next"
-                  style={[styles.amountInput, { color: tokens.textPrimary }]}
-                  value={amount}
-                />
-              </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.amountInput,
+                    { color: amount ? tokens.textPrimary : tokens.textMuted },
+                  ]}>
+                  {amount || '0'}
+                </Text>
+              </Pressable>
+
 
               <TextInput
                 accessibilityLabel="Transaction note"
                 maxLength={140}
                 multiline
                 onChangeText={setNote}
-                placeholder="Add a note..."
+                onFocus={() => setKeypadVisible(false)}
+                placeholder={type === 'adjust' ? 'Reason for adjustment (optional)...' : 'Add a note...'}
                 placeholderTextColor={tokens.textMuted}
                 style={[
                   styles.noteInput,
@@ -429,6 +461,38 @@ function QuickTransactionForm({
                 ]}
                 value={note}
               />
+
+              {type === 'income' ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {INCOME_PRESET_NOTES.map((preset) => {
+                    const active = note.trim().toLowerCase() === preset.toLowerCase();
+                    return (
+                      <Pressable
+                        key={preset}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        onPress={() => setNote(active ? '' : preset)}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 7,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: active ? tokens.statusIncome : tokens.border,
+                          backgroundColor: active ? `${tokens.statusIncome}20` : tokens.bgElevated,
+                        }}>
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '700',
+                            color: active ? tokens.statusIncome : tokens.textPrimary,
+                          }}>
+                          {preset}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
 
               {accounts.error ? (
                 <Text accessibilityRole="alert" style={[styles.error, { color: tokens.statusExpense }]}>
@@ -444,7 +508,7 @@ function QuickTransactionForm({
                 </Text>
               ) : null}
 
-              {type === 'transfer' ? (
+              {type === 'adjust' ? null : type === 'transfer' ? (
                 <>
                   <Text style={[styles.fieldLabel, { color: tokens.textMuted }]}>TRANSFER TO</Text>
                   <View style={styles.categoryGrid}>
@@ -466,9 +530,14 @@ function QuickTransactionForm({
                               },
                             ]}>
                             <AccountIcon account={account} />
-                            <Text style={[styles.categoryText, { color: tokens.textPrimary }]}>
-                              {account.name}
-                            </Text>
+                            <View>
+                              <Text numberOfLines={1} style={[styles.categoryText, { color: tokens.textPrimary }]}>
+                                {account.name}
+                              </Text>
+                              <Text numberOfLines={1} style={[styles.transferAccountBalance, { color: tokens.textMuted }]}>
+                                {hideBalances ? '••••••' : formatMoney(account.balanceCents)}
+                              </Text>
+                            </View>
                           </Pressable>
                         );
                       })}
@@ -666,6 +735,14 @@ function QuickTransactionForm({
                 {error}
               </Text>
             ) : null}
+            {keypadVisible ? (
+              <NumericCalculatorPad
+                value={amount}
+                onChangeValue={(next) => setAmount(formatAmountInput(next))}
+                onDone={() => setKeypadVisible(false)}
+              />
+            ) : null}
+
             <View style={[styles.footer, { borderTopColor: tokens.border }]}>
               <Pressable
                 accessibilityRole="button"
@@ -691,6 +768,13 @@ function QuickTransactionForm({
                     ]}>
                     {selectedAccount?.name ?? 'Select account'}
                   </Text>
+                  {selectedAccount ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.selectedAccountBalance, { color: tokens.textMuted }]}>
+                      {hideBalances ? '••••••' : formatMoney(selectedAccount.balanceCents)}
+                    </Text>
+                  ) : null}
                 </View>
                 <SymbolView
                   name={{ ios: 'chevron.down', android: 'arrow_drop_down', web: 'arrow_drop_down' }}
@@ -709,7 +793,9 @@ function QuickTransactionForm({
                     ? 'Save changes'
                     : mode === 'duplicate'
                       ? 'Create duplicate'
-                      : `Save ${type}`}
+                      : type === 'adjust'
+                        ? 'Save adjustment'
+                        : `Save ${type}`}
               </AppButton>
             </View>
           </View>
@@ -1143,6 +1229,16 @@ const styles = StyleSheet.create({
   selectedAccountName: {
     fontSize: 14,
     fontWeight: '700',
+  },
+  selectedAccountBalance: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  transferAccountBalance: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 1,
   },
   saveButton: {
     flex: 0.88,

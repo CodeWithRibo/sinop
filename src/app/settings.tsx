@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
@@ -5,6 +6,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useMemo, useState, type ReactNode } from 'react';
 import {
   Alert,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -17,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useDesignSystem } from '@/components/design-system-provider';
 import { useToast } from '@/components/toast-provider';
+import { CHANGELOG } from '@/constants/changelog';
 import { themePalettes, type ThemePalette, type ThemePreference } from '@/constants/design-system';
 import { resetFinancialData, updateUserMeta, useUserMeta } from '@/db';
 import {
@@ -55,7 +58,9 @@ export default function SettingsScreen() {
   const [editedReminderTime, setEditedReminderTime] = useState<Date | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showChangelog, setShowChangelog] = useState(false);
   const settings = meta.data;
+  const appVersion = Constants.expoConfig?.version ?? CHANGELOG[0]?.version ?? '1.1.0';
   const monthLabel = useMemo(
     () => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(selectedMonth),
     [selectedMonth]
@@ -378,7 +383,90 @@ export default function SettingsScreen() {
             <Text style={[styles.dangerActionText, { color: tokens.statusExpense }]}>Reset All Data</Text>
           </Pressable>
         </SettingsSection>
+
+        <SettingsSection title="About" subtitle="App version and recent updates" tokens={tokens}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Version ${appVersion}, view changelog`}
+            onPress={() => setShowChangelog(true)}
+            style={({ pressed }) => [
+              styles.aboutRow,
+              pressed && styles.pressed,
+            ]}>
+            <View style={styles.switchCopy}>
+              <Text style={[styles.rowTitle, { color: tokens.textPrimary }]}>Version {appVersion}</Text>
+              <Text style={[styles.rowDescription, { color: tokens.textMuted }]}>What&apos;s new in Sinop</Text>
+            </View>
+            <SymbolView
+              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+              tintColor={tokens.textMuted}
+              size={16}
+            />
+          </Pressable>
+        </SettingsSection>
       </ScrollView>
+
+      <Modal
+        visible={showChangelog}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setShowChangelog(false)}>
+        <View style={styles.modalRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close changelog"
+            onPress={() => setShowChangelog(false)}
+            style={styles.modalBackdrop}
+          />
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <View style={styles.switchCopy}>
+                <Text style={styles.modalEyebrow}>CHANGELOG</Text>
+                <Text style={styles.modalTitle}>What&apos;s New</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                onPress={() => setShowChangelog(false)}
+                style={styles.modalClose}>
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  tintColor="#FFFFFF"
+                  size={16}
+                />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              style={styles.modalScroll}
+              contentContainerStyle={styles.modalScrollContent}
+              showsVerticalScrollIndicator={false}>
+              {CHANGELOG.map((entry, index) => (
+                <View
+                  key={entry.version}
+                  style={[
+                    styles.changelogEntry,
+                    index > 0 && styles.changelogEntryBorder,
+                  ]}>
+                  <View style={styles.changelogMeta}>
+                    <Text style={styles.changelogVersion}>v{entry.version}</Text>
+                    <Text style={styles.changelogDate}>{entry.date}</Text>
+                  </View>
+                  <View style={styles.changelogList}>
+                    {entry.changes.map((change) => (
+                      <View key={change} style={styles.changelogItem}>
+                        <Text style={styles.changelogBullet}>•</Text>
+                        <Text style={styles.changelogText}>{change}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -484,6 +572,46 @@ const styles = StyleSheet.create({
   primaryActionText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   dangerAction: { minHeight: 46, borderWidth: 1, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   dangerActionText: { fontSize: 13, fontWeight: '800' },
+  aboutRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 },
+  modalRoot: { flex: 1, justifyContent: 'flex-end' },
+  modalBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.72)' },
+  modalCard: {
+    backgroundColor: '#0A0A0A',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderColor: '#262626',
+    maxHeight: '75%',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 28,
+  },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  modalEyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.6, color: '#737373' },
+  modalTitle: { fontSize: 22, fontWeight: '800', color: '#FFFFFF', marginTop: 2 },
+  modalClose: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#171717',
+    borderWidth: 1,
+    borderColor: '#262626',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalScroll: { flexGrow: 0 },
+  modalScrollContent: { gap: 16, paddingBottom: 8 },
+  changelogEntry: { gap: 10 },
+  changelogEntryBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#262626', paddingTop: 16 },
+  changelogMeta: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  changelogVersion: { fontSize: 15, fontWeight: '800', color: '#FFFFFF' },
+  changelogDate: { fontSize: 12, fontWeight: '600', color: '#737373' },
+  changelogList: { gap: 6 },
+  changelogItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  changelogBullet: { fontSize: 13, lineHeight: 19, color: '#737373' },
+  changelogText: { flex: 1, fontSize: 13, lineHeight: 19, color: '#D4D4D4' },
   pressed: { opacity: 0.88, transform: [{ scale: 0.98 }] },
   disabled: { opacity: 0.55 },
 });

@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useDesignSystem } from '@/components/design-system-provider';
 import { useToast } from '@/components/toast-provider';
-import type { TransactionType } from '@/db';
+import { useAccountsWithBalances, type TransactionType } from '@/db';
 
 type SymbolName = NonNullable<ComponentProps<typeof SymbolView>['name']>;
 
@@ -16,6 +16,7 @@ export type TransactionDetailRecord = {
   type: TransactionType;
   amountCents: number;
   timestamp: number;
+  accountId?: string;
   accountName: string;
   accountBgColor?: string;
   accountTextColor?: string;
@@ -62,6 +63,14 @@ function formatDateTime(timestamp: number): string {
   }).format(timestamp);
 }
 
+function formatSignedBalance(cents: number): string {
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: 'PHP',
+    minimumFractionDigits: 2,
+  }).format(cents / 100);
+}
+
 export function TransactionDetailsModal({
   transaction,
   visible,
@@ -69,12 +78,27 @@ export function TransactionDetailsModal({
   onEdit,
   onDelete,
 }: TransactionDetailsModalProps) {
-  const { tokens } = useDesignSystem();
+  const { tokens, hideBalances } = useDesignSystem();
   const { showToast } = useToast();
+  const accountsState = useAccountsWithBalances();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   if (!transaction) return null;
+
+  const matchedAccount = (accountsState.data ?? []).find((account) =>
+    transaction.accountId
+      ? account.id === transaction.accountId
+      : account.name === transaction.accountName
+  );
+  const showBalanceDelta =
+    Boolean(matchedAccount) &&
+    (transaction.type === 'income' || transaction.type === 'expense');
+  const newBalanceCents = matchedAccount ? matchedAccount.balanceCents : 0;
+  const previousBalanceCents =
+    transaction.type === 'income'
+      ? newBalanceCents - transaction.amountCents
+      : newBalanceCents + transaction.amountCents;
 
   const typeLabel =
     transaction.type === 'income'
@@ -187,6 +211,19 @@ export function TransactionDetailsModal({
             <DetailRow label="Purchase date" value={formatDate(transaction.timestamp)} />
             <DetailRow label="Logged at" value={formatDateTime(transaction.timestamp)} />
             <DetailRow label="Account" value={accountDetail} />
+            {showBalanceDelta ? (
+              <>
+                <DetailRow
+                  label="Current balance"
+                  value={hideBalances ? '••••••' : formatSignedBalance(previousBalanceCents)}
+                />
+                <DetailRow
+                  label="New balance"
+                  value={hideBalances ? '••••••' : formatSignedBalance(newBalanceCents)}
+                  valueColor={typeColor}
+                />
+              </>
+            ) : null}
             <DetailRow label="Category" value={transaction.categoryName ?? 'No category'} last />
           </View>
         </ScrollView>

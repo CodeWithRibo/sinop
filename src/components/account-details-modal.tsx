@@ -109,6 +109,7 @@ export function AccountDetailsModal({
   } | null>(null);
   const [collapsedDates, setCollapsedDates] = useState<Record<string, boolean>>({});
   const [statisticsType, setStatisticsType] = useState<'expense' | 'income'>('expense');
+  const [selectedBarIndex, setSelectedBarIndex] = useState<number | null>(null);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 60_000);
@@ -629,28 +630,71 @@ export function AccountDetailsModal({
                     <Text style={[styles.statTitle, { color: tokens.textPrimary }]}>Last 7 days</Text>
                     <Text style={[styles.eyebrow, { color: tokens.textMuted }]}>INCOME / EXPENSE</Text>
                   </View>
+                  {selectedBarIndex !== null && dailyBars[selectedBarIndex] ? (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        backgroundColor: tokens.bgElevated,
+                        borderRadius: 10,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: tokens.border,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        gap: 8,
+                      }}>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: tokens.textPrimary }}>
+                        {dailyBars[selectedBarIndex].label}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: tokens.statusIncome }}>
+                        Income: {money(dailyBars[selectedBarIndex].income)}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: tokens.statusExpense }}>
+                        Expense: {money(dailyBars[selectedBarIndex].expense)}
+                      </Text>
+                    </View>
+                  ) : null}
                   <View style={styles.chart}>
-                    {dailyBars.map((day, index) => (
-                      <View key={`${day.key}-${index}`} style={styles.chartColumn}>
-                        <View style={[styles.barArea, { backgroundColor: tokens.bgElevated }]}>
-                          <View style={styles.barStack}>
-                            <View style={{
-                              height: Math.max(day.income ? 4 : 0, day.income / maxDailyTotal * 104),
-                              backgroundColor: tokens.statusIncome,
-                              borderTopLeftRadius: 6,
-                              borderTopRightRadius: 6,
-                            }} />
-                            <View style={{
-                              height: Math.max(day.expense ? 4 : 0, day.expense / maxDailyTotal * 104),
-                              backgroundColor: tokens.statusExpense,
-                              borderBottomLeftRadius: 6,
-                              borderBottomRightRadius: 6,
-                            }} />
+                    {dailyBars.map((day, index) => {
+                      const isSelected = selectedBarIndex === index;
+                      return (
+                        <Pressable
+                          key={`${day.key}-${index}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${day.label}: Income ${money(day.income)}, Expense ${money(day.expense)}`}
+                          onPress={() => setSelectedBarIndex((current) => (current === index ? null : index))}
+                          onHoverIn={() => setSelectedBarIndex(index)}
+                          onHoverOut={() => setSelectedBarIndex(null)}
+                          style={styles.chartColumn}>
+                          <View
+                            style={[
+                              styles.barArea,
+                              {
+                                backgroundColor: tokens.bgElevated,
+                                borderWidth: isSelected ? 1 : 0,
+                                borderColor: isSelected ? tokens.accentPrimary : 'transparent',
+                              },
+                            ]}>
+                            <View style={styles.barStack}>
+                              <View style={{
+                                height: Math.max(day.income ? 4 : 0, day.income / maxDailyTotal * 104),
+                                backgroundColor: tokens.statusIncome,
+                                borderTopLeftRadius: 6,
+                                borderTopRightRadius: 6,
+                              }} />
+                              <View style={{
+                                height: Math.max(day.expense ? 4 : 0, day.expense / maxDailyTotal * 104),
+                                backgroundColor: tokens.statusExpense,
+                                borderBottomLeftRadius: 6,
+                                borderBottomRightRadius: 6,
+                              }} />
+                            </View>
                           </View>
-                        </View>
-                        <Text style={[styles.chartLabel, { color: index === dailyBars.length - 1 ? tokens.textPrimary : tokens.textMuted }]}>{day.label}</Text>
-                      </View>
-                    ))}
+                        <Text style={[styles.chartLabel, { color: isSelected || index === dailyBars.length - 1 ? tokens.textPrimary : tokens.textMuted }]}>{day.label}</Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
                   <View style={styles.chartLegend}>
                     <Legend color={tokens.statusIncome} label="Income" textColor={tokens.textMuted} />

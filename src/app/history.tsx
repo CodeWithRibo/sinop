@@ -13,6 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AddAccountModal } from '@/components/add-account-modal';
@@ -50,6 +51,23 @@ const FILTERS: { label: string; value: HistoryFilter }[] = [
   { label: 'Transfers', value: 'transfer' },
   { label: 'Adjustments', value: 'beginning_balance' },
 ];
+
+function localTimeKey(date: Date): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function parseTimeKey(value: string): string | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
+  return match ? `${match[1]}:${match[2]}` : null;
+}
+
+function formatTimeKey(value: string): string {
+  const parsed = parseTimeKey(value);
+  if (!parsed) return value;
+  const [h, m] = parsed.split(':').map(Number);
+  const date = new Date(2000, 0, 1, h, m);
+  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
+}
 
 function localDateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -127,6 +145,8 @@ export default function HistoryScreen() {
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [dateFromFilter, setDateFromFilter] = useState('');
   const [dateToFilter, setDateToFilter] = useState('');
+  const [timeFromFilter, setTimeFromFilter] = useState('');
+  const [timeToFilter, setTimeToFilter] = useState('');
   const [datePickerVisible, setDatePickerVisible] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<'from' | 'to'>('from');
   const [pickerDate, setPickerDate] = useState(() => new Date());
@@ -138,15 +158,49 @@ export default function HistoryScreen() {
   const accounts = accountsState.data ?? [];
   const todayKey = localDateKey(new Date());
 
+  const balanceAfterByTxId = useMemo(() => {
+    const running = new Map<string, number>();
+    for (const account of accounts) {
+      running.set(account.id, account.balanceCents);
+    }
+    const result = new Map<string, number>();
+    const sorted = [...(history.data ?? [])].sort((a, b) => b.timestamp - a.timestamp);
+    for (const tx of sorted) {
+      const currentBal = running.get(tx.accountId);
+      if (currentBal !== undefined) {
+        result.set(tx.id, currentBal);
+        let delta = 0;
+        if (tx.type === 'income') delta = tx.amountCents;
+        else if (tx.type === 'expense') delta = -tx.amountCents;
+        else if (tx.type === 'transfer') delta = -tx.amountCents;
+        else if (tx.type === 'beginning_balance') delta = tx.direction === 'in' ? tx.amountCents : -tx.amountCents;
+        running.set(tx.accountId, currentBal - delta);
+      }
+      if (tx.type === 'transfer' && tx.transferAccountId) {
+        const destBal = running.get(tx.transferAccountId);
+        if (destBal !== undefined) {
+          running.set(tx.transferAccountId, destBal - tx.amountCents);
+        }
+      }
+    }
+    return result;
+  }, [accounts, history.data]);
+
   const visibleTransactions = useMemo(() => {
     const text = query.trim().toLocaleLowerCase();
     const validFrom = dateFromKey(dateFromFilter) ? dateFromFilter : null;
     const validTo = dateFromKey(dateToFilter) ? dateToFilter : null;
+    const validTimeFrom = parseTimeKey(timeFromFilter);
+    const validTimeTo = parseTimeKey(timeToFilter);
     return (history.data ?? []).filter((transaction) => {
       if (filter !== 'all' && transaction.type !== filter) return false;
-      const transactionDate = localDateKey(new Date(transaction.timestamp));
+      const txDate = new Date(transaction.timestamp);
+      const transactionDate = localDateKey(txDate);
       if (validFrom && transactionDate < validFrom) return false;
       if (validTo && transactionDate > validTo) return false;
+      const transactionTime = localTimeKey(txDate);
+      if (validTimeFrom && transactionTime < validTimeFrom) return false;
+      if (validTimeTo && transactionTime > validTimeTo) return false;
       if (!text) return true;
       const searchable = [
         transaction.title,
@@ -157,7 +211,7 @@ export default function HistoryScreen() {
       ].filter(Boolean).join(' ').toLocaleLowerCase();
       return searchable.includes(text);
     });
-  }, [dateFromFilter, dateToFilter, filter, history.data, query]);
+  }, [dateFromFilter, dateToFilter, filter, history.data, query, timeFromFilter, timeToFilter]);
 
   const sections = useMemo<HistorySection[]>(() => {
     const groups = new Map<string, HistoryTransaction[]>();
@@ -228,6 +282,30 @@ export default function HistoryScreen() {
       });
     } else {
       setDatePickerVisible(true);
+    }
+  };
+
+  const openTimePicker = (target: 'from' | 'to') => {
+    const current = target === 'from' ? timeFromFilter : timeToFilter;
+    const parsed = parseTimeKey(current);
+    const initialDate = new Date();
+    if (parsed) {
+      const [h, m] = parsed.split(':').map(Number);
+      initialDate.setHours(h, m, 0, 0);
+    }
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: initialDate,
+        mode: 'time',
+        is24Hour: false,
+        onChange: (_event, date) => {
+          if (date) {
+            const key = localTimeKey(date);
+            if (target === 'from') setTimeFromFilter(key);
+            else setTimeToFilter(key);
+          }
+        },
+      });
     }
   };
 
@@ -313,12 +391,13 @@ export default function HistoryScreen() {
         renderItem={({ item }) => (
           <HistoryRow
             transaction={item}
+            balanceAfterCents={balanceAfterByTxId.get(item.id)}
             hideBalances={hideBalances}
             onOpenActions={() => setActiveAction(item)}
           />
         )}
         ListHeaderComponent={
-          <View style={styles.pageHeader}>
+          <Animated.View entering={FadeIn.duration(260)} style={styles.pageHeader}>
             <View style={styles.titleRow}>
               <View style={styles.titleCopy}>
                 <Text style={[styles.title, { color: tokens.textPrimary }]}>History</Text>
@@ -403,6 +482,60 @@ export default function HistoryScreen() {
               ) : null}
             </View>
 
+            <View style={styles.filterToolbar}>
+              {Platform.OS === 'web' ? (
+                <View style={styles.rangeInputs}>
+                  <View style={[styles.webDateFilter, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                    <Text style={[styles.rangeLabel, { color: tokens.textMuted }]}>From</Text>
+                    <TextInput
+                      accessibilityLabel="Start time"
+                      onChangeText={setTimeFromFilter}
+                      placeholder="HH:MM"
+                      placeholderTextColor={tokens.textMuted}
+                      style={[styles.webDateInput, { color: tokens.textPrimary }]}
+                      value={timeFromFilter}
+                    />
+                  </View>
+                  <View style={[styles.webDateFilter, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                    <Text style={[styles.rangeLabel, { color: tokens.textMuted }]}>To</Text>
+                    <TextInput
+                      accessibilityLabel="End time"
+                      onChangeText={setTimeToFilter}
+                      placeholder="HH:MM"
+                      placeholderTextColor={tokens.textMuted}
+                      style={[styles.webDateInput, { color: tokens.textPrimary }]}
+                      value={timeToFilter}
+                    />
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.rangeInputs}>
+                  {(['from', 'to'] as const).map((target) => {
+                    const value = target === 'from' ? timeFromFilter : timeToFilter;
+                    const valid = parseTimeKey(value);
+                    return (
+                      <Pressable
+                        key={`time-${target}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={target === 'from' ? 'Choose start time' : 'Choose end time'}
+                        onPress={() => openTimePicker(target)}
+                        style={[styles.dateFilter, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                        <SymbolView name={{ ios: 'clock', android: 'schedule', web: 'schedule' }} tintColor={tokens.accentPrimary} size={16} />
+                        <Text numberOfLines={1} style={[styles.dateFilterText, { color: valid ? tokens.textPrimary : tokens.textMuted }]}>
+                          {valid ? formatTimeKey(valid) : target === 'from' ? 'From time' : 'To time'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+              {timeFromFilter || timeToFilter ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Clear time range" onPress={() => { setTimeFromFilter(''); setTimeToFilter(''); }} style={[styles.clearDate, { backgroundColor: tokens.bgElevated }]}>
+                  <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} tintColor={tokens.textMuted} size={15} />
+                </Pressable>
+              ) : null}
+            </View>
+
             <SectionListFilters value={filter} onChange={setFilter} />
 
             {datePickerVisible && Platform.OS === 'ios' ? (
@@ -436,7 +569,7 @@ export default function HistoryScreen() {
                 {history.error?.message ?? accountsState.error?.message}
               </Text>
             ) : null}
-          </View>
+          </Animated.View>
         }
         ListEmptyComponent={hasExpandedSection || sections.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
@@ -509,12 +642,16 @@ export default function HistoryScreen() {
             <Text style={[styles.confirmTitle, { color: tokens.textPrimary }]}>Delete this {pendingDelete?.type === 'beginning_balance' ? 'adjustment' : 'transaction'}?</Text>
             <Text style={[styles.confirmMessage, { color: tokens.textMuted }]}>The balance will update immediately. This cannot be undone.</Text>
             <View style={styles.confirmActions}>
-              <AppButton variant="secondary" onPress={() => setPendingDelete(null)} style={styles.confirmButton}>
-                <Text style={[styles.confirmButtonText, { color: tokens.textPrimary }]}>Cancel</Text>
-              </AppButton>
-              <AppButton onPress={() => void confirmDelete()} style={[styles.confirmButton, { backgroundColor: tokens.statusExpense, borderColor: tokens.statusExpense }]}>
-                <Text style={[styles.confirmButtonText, { color: '#FFFFFF' }]}>Delete</Text>
-              </AppButton>
+              <View style={styles.confirmButton}>
+                <AppButton variant="secondary" onPress={() => setPendingDelete(null)}>
+                  <Text style={[styles.confirmButtonText, { color: tokens.textPrimary }]}>Cancel</Text>
+                </AppButton>
+              </View>
+              <View style={styles.confirmButton}>
+                <AppButton onPress={() => void confirmDelete()} style={{ backgroundColor: tokens.statusExpense, borderColor: tokens.statusExpense }}>
+                  <Text style={[styles.confirmButtonText, { color: '#FFFFFF' }]}>Delete</Text>
+                </AppButton>
+              </View>
             </View>
           </View>
         </View>
@@ -573,10 +710,12 @@ function SectionListFilters({
 
 function HistoryRow({
   transaction,
+  balanceAfterCents,
   hideBalances,
   onOpenActions,
 }: {
   transaction: HistoryTransaction;
+  balanceAfterCents?: number;
   hideBalances: boolean;
   onOpenActions: () => void;
 }) {
@@ -630,6 +769,11 @@ function HistoryRow({
           <View style={styles.transactionValues}>
             <Text numberOfLines={1} style={[styles.amountText, { color }]}>{amountLabel}</Text>
             <Text style={[styles.typeText, { color }]}>{transactionKind(transaction)}</Text>
+            {balanceAfterCents !== undefined ? (
+              <Text numberOfLines={1} style={[styles.typeText, { color: tokens.textMuted }]}>
+                Bal: {hideBalances ? '••••' : formatMoney(balanceAfterCents)}
+              </Text>
+            ) : null}
           </View>
           <Pressable
             accessibilityRole="button"

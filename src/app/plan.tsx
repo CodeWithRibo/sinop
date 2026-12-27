@@ -16,6 +16,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView } from 'expo-symbols';
 import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
 import { AppButton } from '@/components/app-button';
@@ -234,7 +235,7 @@ export default function PlanScreen() {
         </View>
 
         {section === 'overview' ? (
-          <>
+          <Animated.View key="overview" entering={FadeInDown.duration(280)}>
             <View style={[styles.summaryCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
               <View style={styles.summaryTop}>
                 <View style={[styles.summaryIcon, { backgroundColor: `${tokens.accentPrimary}20` }]}>
@@ -284,7 +285,7 @@ export default function PlanScreen() {
               tint={tokens.statusExpense}
               onPress={() => openSection('debts')}
             />
-          </>
+          </Animated.View>
         ) : null}
 
         {section === 'budgets' ? (
