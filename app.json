@@ -67,7 +67,8 @@
             "gifEnabled": false
           }
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true,
