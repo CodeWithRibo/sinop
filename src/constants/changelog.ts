@@ -6,6 +6,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.3.0',
+    date: 'December 29, 2026',
+    changes: [
+      'Decoupled Home Spending from cross-interval category budget math, adding a Budgeted vs. Unbudgeted breakdown, local-date filtering, and proper uncategorized expense counting.',
+      'Polished the Home Spending bar chart with muted zero-spend bars, relative date labels in Recent activity, and a Manage link on Budget check-in.',
+      'Added interval labels and tap-to-navigate support on Budget check-in rows to open Category budget.',
+      'Removed the Income tab from Category budget to keep budgeting focused on expenses.',
+      'Fixed Safe to Spend pacing for mixed budget intervals by summing per-category daily rates instead of using a single period divisor.',
+      'Enhanced the New category sheet with a live preview, expanded evenly spaced icon/color pickers, duplicate checks, and optional inline budget setup.',
+      'Removed the % of income budget toggle in favor of fixed peso (₱) amounts.',
+      'Added a Budget Detail bottom sheet when tapping active budgets to inspect cycle-scoped spending history and quick actions.',
+      'Fixed the Start fresh from now toggle and live Current period preview so toggling ON/OFF/ON accurately restores or excludes older expenses.',
+      'Added read-only past-month viewing on Category budget (editing stays limited to current and future months) and a soft, non-blocking low-balance warning when adding expenses.',
+      'Theme: Implemented the Pink color palette across the app.',
+    ],
+  },
+  {
     version: '1.2.0',
     date: 'December 27, 2026',
     changes: [
