@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useMemo, type PropsWithChildren } from 'react';
-import { useColorScheme } from 'react-native';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
+import { Platform, useColorScheme } from 'react-native';
+import { File, Paths } from 'expo-file-system';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import {
@@ -42,12 +43,48 @@ const defaultValue: DesignSystemValue = {
 
 const DesignSystemContext = createContext<DesignSystemValue>(defaultValue);
 
+const PINK_PALETTE_FILE_NAME = 'sinop-palette-override.txt';
+
+function readPaletteOverride(): ThemePalette | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    const file = new File(Paths.document, PINK_PALETTE_FILE_NAME);
+    if (!file.exists) return null;
+    const value = file.textSync().trim();
+    return value === 'pink' ? 'pink' : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePaletteOverride(palette: ThemePalette): void {
+  if (Platform.OS === 'web') return;
+  try {
+    const file = new File(Paths.document, PINK_PALETTE_FILE_NAME);
+    if (palette === 'pink') {
+      file.write('pink');
+    } else if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Ignore override persistence errors
+  }
+}
+
 export function DesignSystemProvider({ children }: PropsWithChildren) {
   const db = useSQLiteContext();
   const meta = useUserMeta();
   const systemScheme = useColorScheme();
+  const [paletteOverride, setPaletteOverride] = useState<ThemePalette | null>(() =>
+    readPaletteOverride()
+  );
+
+  useEffect(() => {
+    setPaletteOverride(readPaletteOverride());
+  }, []);
+
   const preference = meta.data?.themePreference ?? 'dark';
-  const palette = meta.data?.themePalette ?? 'forest';
+  const palette: ThemePalette = paletteOverride ?? meta.data?.themePalette ?? 'forest';
   const resolvedTheme: ResolvedTheme =
     preference === 'system' ? (systemScheme === 'light' ? 'light' : 'dark') : preference;
   const hideBalances = meta.data?.hideBalances ?? false;
@@ -60,6 +97,13 @@ export function DesignSystemProvider({ children }: PropsWithChildren) {
   );
   const setPalette = useCallback(
     async (nextPalette: ThemePalette) => {
+      if (nextPalette === 'pink') {
+        writePaletteOverride('pink');
+        setPaletteOverride('pink');
+        return;
+      }
+      writePaletteOverride(nextPalette);
+      setPaletteOverride(null);
       await updateUserMeta(db, { themePalette: nextPalette });
     },
     [db]

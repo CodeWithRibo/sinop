@@ -1,4 +1,5 @@
-import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import { useLocalSearchParams } from 'expo-router';
 import {
   Image,
   KeyboardAvoidingView,
@@ -20,8 +21,8 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
 import { AppButton } from '@/components/app-button';
+import { CategoryBudgetSection } from '@/components/category-budget-section';
 import { useDesignSystem } from '@/components/design-system-provider';
-import { SegmentedControl } from '@/components/segmented-control';
 import { useToast } from '@/components/toast-provider';
 import { persistTransactionImage } from '@/utils/transaction-image-storage';
 import {
@@ -37,10 +38,10 @@ import {
   updateCategory,
   useAccountsWithBalances,
   useCategories,
+  useCategoryBudgetFullCycleSpent,
   useCategoryBudgetProgress,
   useDebts,
   usePersonalGoals,
-  type BudgetAllocationType,
   type BudgetInterval,
   type CategoryBudgetProgress,
   type CategoryKind,
@@ -50,12 +51,12 @@ import {
 
 type PlanSection = 'overview' | 'budgets' | 'goals' | 'debts';
 type EditorState =
-  | { kind: 'budget'; categoryId: string }
+  | { kind: 'budget'; categoryId: string | null }
   | { kind: 'category'; categoryId?: string; categoryKind: CategoryKind }
   | { kind: 'goal'; goal?: PersonalGoal }
   | { kind: 'debt'; debt?: DebtRecord }
   | null;
-type DeleteState = { kind: 'category' | 'goal' | 'debt'; id: string; label: string } | null;
+type DeleteState = { kind: 'category' | 'budget' | 'goal' | 'debt'; id: string; label: string } | null;
 type SymbolName = NonNullable<ComponentProps<typeof SymbolView>['name']>;
 type AccountItem = ReturnType<typeof useAccountsWithBalances>['data'] extends (infer Item)[] | undefined
   ? Item
@@ -69,21 +70,69 @@ const INTERVAL_OPTIONS: { label: string; value: BudgetInterval }[] = [
   { label: 'Monthly', value: 'monthly' },
   { label: 'Yearly', value: 'annual' },
 ];
-const CATEGORY_COLORS = ['#70B77A', '#E3A858', '#6FA7D8', '#CE7C8B', '#A28AD1', '#48A99A'];
-const CATEGORY_ICONS = ['restaurant', 'directions_car', 'home', 'shopping_bag', 'favorite', 'school'];
+const CATEGORY_COLORS = [
+  '#70B77A',
+  '#48A99A',
+  '#6FA7D8',
+  '#A28AD1',
+  '#E06D94',
+  '#CE7C8B',
+  '#E3A858',
+  '#7A8B99',
+];
+const CATEGORY_ICONS = [
+  'restaurant',
+  'local_cafe',
+  'shopping_cart',
+  'directions_car',
+  'home',
+  'bolt',
+  'smartphone',
+  'wifi',
+  'account_balance_wallet',
+  'receipt',
+  'credit_card',
+  'shopping_bag',
+  'favorite',
+  'school',
+  'fitness_center',
+  'card_giftcard',
+  'pets',
+  'headphones',
+  'sports_esports',
+  'flight',
+  'work',
+  'local_offer',
+  'savings',
+  'account_balance',
+];
 const GOAL_ICONS = ['savings', 'flight', 'home', 'directions_car', 'favorite', 'school', 'work', 'payments'];
 const CATEGORY_ICON_NAMES: Record<string, SymbolName> = {
   restaurant: { ios: 'fork.knife', android: 'restaurant', web: 'restaurant' },
+  local_cafe: { ios: 'cup.and.saucer.fill', android: 'local_cafe', web: 'local_cafe' },
+  shopping_cart: { ios: 'cart.fill', android: 'shopping_cart', web: 'shopping_cart' },
   directions_car: { ios: 'car.fill', android: 'directions_car', web: 'directions_car' },
   home: { ios: 'house.fill', android: 'home', web: 'home' },
+  bolt: { ios: 'bolt.fill', android: 'bolt', web: 'bolt' },
+  smartphone: { ios: 'iphone', android: 'smartphone', web: 'smartphone' },
+  wifi: { ios: 'wifi', android: 'wifi', web: 'wifi' },
+  account_balance_wallet: { ios: 'wallet.bifold.fill', android: 'account_balance_wallet', web: 'account_balance_wallet' },
+  receipt: { ios: 'receipt.fill', android: 'receipt_long', web: 'receipt_long' },
+  credit_card: { ios: 'creditcard.fill', android: 'credit_card', web: 'credit_card' },
   shopping_bag: { ios: 'bag.fill', android: 'shopping_bag', web: 'shopping_bag' },
   favorite: { ios: 'heart.fill', android: 'favorite', web: 'favorite' },
   school: { ios: 'graduationcap.fill', android: 'school', web: 'school' },
-  savings: { ios: 'sparkles', android: 'savings', web: 'savings' },
+  fitness_center: { ios: 'dumbbell.fill', android: 'fitness_center', web: 'fitness_center' },
+  card_giftcard: { ios: 'gift.fill', android: 'card_giftcard', web: 'card_giftcard' },
+  pets: { ios: 'pawprint.fill', android: 'pets', web: 'pets' },
+  headphones: { ios: 'headphones', android: 'headphones', web: 'headphones' },
+  sports_esports: { ios: 'gamecontroller.fill', android: 'sports_esports', web: 'sports_esports' },
+  flight: { ios: 'airplane', android: 'flight', web: 'flight' },
+  work: { ios: 'briefcase.fill', android: 'work', web: 'work' },
+  local_offer: { ios: 'tag.fill', android: 'local_offer', web: 'local_offer' },
+  savings: { ios: 'dollarsign.circle.fill', android: 'savings', web: 'savings' },
   account_balance: { ios: 'building.columns.fill', android: 'account_balance', web: 'account_balance' },
   payments: { ios: 'creditcard.fill', android: 'payments', web: 'payments' },
-  work: { ios: 'briefcase.fill', android: 'work', web: 'work' },
-  flight: { ios: 'airplane', android: 'flight', web: 'flight' },
 };
 
 function formatMoney(cents: number): string {
@@ -150,25 +199,34 @@ export default function PlanScreen() {
   const goalsState = usePersonalGoals();
   const debtsState = useDebts();
   const accountsState = useAccountsWithBalances();
-  const [section, setSection] = useState<PlanSection>('overview');
-  const [categoryKind, setCategoryKind] = useState<CategoryKind>('expense');
+  const params = useLocalSearchParams<{ section?: string }>();
+  const [section, setSection] = useState<PlanSection>(() =>
+    params.section === 'budgets' || params.section === 'goals' || params.section === 'debts'
+      ? params.section
+      : 'overview'
+  );
+  useEffect(() => {
+    if (params.section === 'budgets' || params.section === 'goals' || params.section === 'debts') {
+      setSection(params.section);
+    }
+  }, [params.section]);
   const [editor, setEditor] = useState<EditorState>(null);
   const [pendingDelete, setPendingDelete] = useState<DeleteState>(null);
+  const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);
+  const [selectedBudgetMonthKey, setSelectedBudgetMonthKey] = useState(() => getMonthKey());
+  const isPastBudgetMonth = selectedBudgetMonthKey < getMonthKey();
   const budgets = budgetState.data ?? EMPTY_BUDGETS;
   const expenseBudgets = budgets.filter((item) => item.kind === 'expense');
   const goals = goalsState.data ?? [];
   const debts = debtsState.data ?? [];
   const accounts = accountsState.data ?? [];
-  const selectedCategories = categoryKind === 'expense' ? expenses.data ?? [] : incomes.data ?? [];
+  const selectedCategories = expenses.data ?? [];
   const progressByCategory = useMemo(
     () => new Map(budgets.map((item) => [item.categoryId, item])),
     [budgets]
   );
   const totalBudgetCents = expenseBudgets.reduce((sum, item) => sum + item.allocatedCents, 0);
   const totalSpentCents = expenseBudgets.reduce((sum, item) => sum + item.spentCents, 0);
-  const selectedBudgets = budgets.filter((item) => item.kind === categoryKind);
-  const selectedBudgetCents = selectedBudgets.reduce((sum, item) => sum + item.allocatedCents, 0);
-  const selectedSpentCents = selectedBudgets.reduce((sum, item) => sum + item.spentCents, 0);
   const totalGoalCents = goals.reduce((sum, goal) => sum + goal.targetCents, 0);
   const totalSavedCents = goals.reduce((sum, goal) => sum + goal.savedCents, 0);
   const totalDebtCents = debts.reduce((sum, debt) => sum + debt.remainingCents, 0);
@@ -190,9 +248,10 @@ export default function PlanScreen() {
     const item = pendingDelete;
     try {
       if (item.kind === 'category') await deleteCategory(db, item.id);
+      if (item.kind === 'budget') await deleteCategoryBudget(db, item.id);
       if (item.kind === 'goal') await deletePersonalGoal(db, item.id);
       if (item.kind === 'debt') await deleteDebt(db, item.id);
-      showToast(`${item.label} deleted.`);
+      showToast(item.kind === 'budget' ? `${item.label} budget removed.` : `${item.label} deleted.`);
       setPendingDelete(null);
       closeEditor();
     } catch (error) {
@@ -232,14 +291,45 @@ export default function PlanScreen() {
             <Text numberOfLines={1} style={[styles.title, { color: tokens.textPrimary }]}>{topLabel}</Text>
             <Text numberOfLines={1} style={[styles.headerSubtitle, { color: tokens.textMuted }]}>{sectionSubtitle}</Text>
           </View>
+          {section === 'budgets' ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 36 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Budget alert settings"
+                onPress={() => setAlertSettingsOpen(true)}
+                style={[styles.headerButton, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                <SymbolView name={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} tintColor={tokens.textPrimary} size={18} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add category"
+                onPress={() => {
+                  if (isPastBudgetMonth) {
+                    showToast('Switch to the current or a future month to set a budget.');
+                    return;
+                  }
+                  setEditor({ kind: 'category', categoryKind: 'expense' });
+                }}
+                style={[
+                  styles.headerButton,
+                  {
+                    backgroundColor: tokens.accentPrimary,
+                    borderColor: tokens.accentPrimary,
+                    opacity: isPastBudgetMonth ? 0.4 : 1,
+                  },
+                ]}>
+                <SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} tintColor={tokens.bgApp} size={19} />
+              </Pressable>
+            </View>
+          ) : null}
         </View>
 
         {section === 'overview' ? (
-          <Animated.View key="overview" entering={FadeInDown.duration(280)}>
+          <Animated.View key="overview" entering={FadeInDown.duration(280)} style={styles.overviewContent}>
             <View style={[styles.summaryCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
               <View style={styles.summaryTop}>
                 <View style={[styles.summaryIcon, { backgroundColor: `${tokens.accentPrimary}20` }]}>
-                  <SymbolView name={{ ios: 'chart.pie.fill', android: 'donut_small', web: 'donut_small' }} tintColor={tokens.accentPrimary} size={22} />
+                  <SymbolView name={{ ios: 'chart.pie.fill', android: 'pie_chart', web: 'pie_chart' }} tintColor={tokens.accentPrimary} size={22} />
                 </View>
                 <View style={styles.summaryText}>
                   <Text style={[styles.cardLabel, { color: tokens.textMuted }]}>THIS MONTH&apos;S BUDGETS</Text>
@@ -253,81 +343,76 @@ export default function PlanScreen() {
               </View>
               <ProgressBar value={totalBudgetCents > 0 ? totalSpentCents / totalBudgetCents : 0} color={tokens.accentPrimary} />
               <View style={styles.summaryFoot}>
-                <Text style={[styles.smallText, { color: tokens.textMuted }]}>Spent {displayAmount(totalSpentCents)}</Text>
                 <Text style={[styles.smallText, { color: tokens.textMuted }]}>
-                  {totalBudgetCents > 0 ? `${Math.round((totalSpentCents / totalBudgetCents) * 100)}% used` : 'Set category limits'}
+                  {totalBudgetCents > 0
+                    ? `Spent ${displayAmount(totalSpentCents)} · ${displayAmount(Math.max(totalBudgetCents - totalSpentCents, 0))} left`
+                    : `Spent ${displayAmount(totalSpentCents)}`}
                 </Text>
+                {totalBudgetCents > 0 ? (
+                  <Text style={[styles.smallText, { color: tokens.textMuted }]}>
+                    {Math.round((totalSpentCents / totalBudgetCents) * 100)}% used
+                  </Text>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => openSection('budgets')}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.summaryCta, pressed && styles.pressed]}>
+                    <Text style={[styles.smallText, styles.summaryCtaText, { color: tokens.accentPrimary }]}>
+                      Set category limits
+                    </Text>
+                    <SymbolView
+                      name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                      tintColor={tokens.accentPrimary}
+                      size={12}
+                    />
+                  </Pressable>
+                )}
               </View>
             </View>
 
-            <Text style={[styles.sectionHeading, { color: tokens.textPrimary }]}>Plan your next move</Text>
-            <SectionCard
-              title="Category budget"
-              subtitle={expenseBudgets.length ? `${expenseBudgets.length} active limits · ${displayAmount(totalBudgetCents)} allocated` : 'Set flexible limits for spending categories'}
-              metric={expenseBudgets.length ? `${displayAmount(totalSpentCents)} spent` : 'Get started'}
-              icon="chart.pie.fill"
-              tint={tokens.accentPrimary}
-              onPress={() => openSection('budgets')}
-            />
-            <SectionCard
-              title="Personal goals"
-              subtitle={goals.length ? `${goals.length} goals · ${displayAmount(totalSavedCents)} saved` : 'Build toward something that matters to you'}
-              metric={goals.length ? `${displayAmount(totalGoalCents)} target` : 'Create a goal'}
-              icon="sparkles"
-              tint={tokens.statusWarning}
-              onPress={() => openSection('goals')}
-            />
-            <SectionCard
-              title="Debt"
-              subtitle={debts.length ? `${debts.length} balances to track` : 'Keep e-wallet and bank loans in view'}
-              metric={debts.length ? `${displayAmount(totalDebtCents)} remaining` : 'Add a debt'}
-              icon="creditcard.fill"
-              tint={tokens.statusExpense}
-              onPress={() => openSection('debts')}
-            />
+            <View style={styles.overviewSection}>
+              <Text style={[styles.sectionHeading, styles.overviewHeading, { color: tokens.textPrimary }]}>Plan your next move</Text>
+              <View style={styles.sectionList}>
+                <SectionCard
+                  title="Category budget"
+                  subtitle={expenseBudgets.length ? `${expenseBudgets.length} active limits · ${displayAmount(totalBudgetCents)} allocated` : 'Set flexible limits for spending categories'}
+                  metric={expenseBudgets.length ? `${displayAmount(totalSpentCents)} spent` : 'Get started'}
+                  icon={{ ios: 'chart.pie.fill', android: 'pie_chart', web: 'pie_chart' }}
+                  tint={tokens.accentPrimary}
+                  onPress={() => openSection('budgets')}
+                />
+                <SectionCard
+                  title="Personal goals"
+                  subtitle={goals.length ? `${goals.length} goals · ${displayAmount(totalSavedCents)} saved` : 'Build toward something that matters to you'}
+                  metric={goals.length ? `${displayAmount(totalGoalCents)} target` : 'Create a goal'}
+                  icon={{ ios: 'flag.fill', android: 'flag', web: 'flag' }}
+                  tint={tokens.statusWarning}
+                  onPress={() => openSection('goals')}
+                />
+                <SectionCard
+                  title="Debt"
+                  subtitle={debts.length ? `${debts.length} balances to track` : 'Keep e-wallet and bank loans in view'}
+                  metric={debts.length ? `${displayAmount(totalDebtCents)} remaining` : 'Add a debt'}
+                  icon={{ ios: 'creditcard.fill', android: 'credit_card', web: 'credit_card' }}
+                  tint={tokens.statusExpense}
+                  onPress={() => openSection('debts')}
+                />
+              </View>
+            </View>
           </Animated.View>
         ) : null}
 
         {section === 'budgets' ? (
-          <>
-            <View style={[styles.budgetHeader, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
-              <Text style={[styles.cardLabel, { color: tokens.textMuted }]}>CURRENT MONTH</Text>
-              <View style={styles.budgetTotalRow}>
-                <Text style={[styles.budgetTotal, { color: tokens.textPrimary }]}>{displayAmount(selectedBudgetCents)}</Text>
-                <Text style={[styles.budgetSpent, { color: tokens.textMuted }]}>{displayAmount(selectedSpentCents)} {categoryKind === 'expense' ? 'spent' : 'earned'}</Text>
-              </View>
-              <ProgressBar value={selectedBudgetCents > 0 ? selectedSpentCents / selectedBudgetCents : 0} color={tokens.accentPrimary} />
-            </View>
-            <SegmentedControl
-              options={[{ label: 'Expenses', value: 'expense' }, { label: 'Income', value: 'income' }]}
-              value={categoryKind}
-              onValueChange={setCategoryKind}
-            />
-            <View style={styles.listHeading}>
-              <Text style={[styles.sectionHeading, { color: tokens.textPrimary }]}>Categories</Text>
-              <Pressable onPress={() => setEditor({ kind: 'category', categoryKind })} style={styles.textAction}>
-                <Text style={[styles.actionText, { color: tokens.accentPrimary }]}>+ Add</Text>
-              </Pressable>
-            </View>
-            {selectedCategories.length ? selectedCategories.map((category) => {
-              const progress = progressByCategory.get(category.id);
-              return (
-                <CategoryBudgetCard
-                  key={category.id}
-                  category={category}
-                  kind={categoryKind}
-                  progress={progress}
-                  onPress={() => setEditor({ kind: 'budget', categoryId: category.id })}
-                  onEdit={() => setEditor({ kind: 'category', categoryId: category.id, categoryKind })}
-                />
-              );
-            }) : (
-              <EmptyCard
-                title="No categories yet"
-                message="Add a category to start planning your money."
-              />
-            )}
-          </>
+          <CategoryBudgetSection
+            categories={selectedCategories}
+            onEditBudget={(categoryId) => setEditor({ kind: 'budget', categoryId })}
+            onEditCategory={(categoryId) => setEditor({ kind: 'category', categoryId, categoryKind: 'expense' })}
+            onAddCategory={() => setEditor({ kind: 'category', categoryKind: 'expense' })}
+            alertSettingsOpen={alertSettingsOpen}
+            onCloseAlertSettings={() => setAlertSettingsOpen(false)}
+            onMonthChange={setSelectedBudgetMonthKey}
+          />
         ) : null}
 
         {section === 'goals' ? (
@@ -396,14 +481,15 @@ export default function PlanScreen() {
           key={editorKey(editor)}
           visible
           editor={editor}
-          categoryKind={categoryKind}
           accounts={accounts}
-          categories={[...(expenses.data ?? []), ...(incomes.data ?? [])]}
+          categories={expenses.data ?? []}
           progressByCategory={progressByCategory}
           onClose={closeEditor}
           onSave={saveEditor}
           onError={(message) => showToast(message, 'error')}
           onDeleteCategory={(id, label) => setPendingDelete({ kind: 'category', id, label })}
+          onDeleteBudget={(id, label) => setPendingDelete({ kind: 'budget', id, label })}
+          isPastBudgetMonth={isPastBudgetMonth}
         />
       ) : null}
       <ConfirmDelete
@@ -434,7 +520,7 @@ function SectionCard({
   title: string;
   subtitle: string;
   metric: string;
-  icon: string;
+  icon: SymbolName;
   tint: string;
   onPress: () => void;
 }) {
@@ -443,13 +529,17 @@ function SectionCard({
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      style={[styles.sectionCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+      style={({ pressed }) => [
+        styles.sectionCard,
+        { backgroundColor: tokens.bgCard, borderColor: tokens.border },
+        pressed && styles.cardPressed,
+      ]}>
       <View style={[styles.sectionIcon, { backgroundColor: `${tint}20` }]}>
-        <SymbolView name={iconName(icon)} tintColor={tint} size={21} />
+        <SymbolView name={icon} tintColor={tint} size={21} />
       </View>
       <View style={styles.sectionCopy}>
         <Text style={[styles.cardTitle, { color: tokens.textPrimary }]}>{title}</Text>
-        <Text numberOfLines={2} style={[styles.cardSubtitle, { color: tokens.textMuted }]}>{subtitle}</Text>
+        <Text numberOfLines={1} style={[styles.cardSubtitle, { color: tokens.textMuted }]}>{subtitle}</Text>
         <Text style={[styles.sectionMetric, { color: tint }]}>{metric}</Text>
       </View>
       <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} tintColor={tokens.textMuted} size={16} />
@@ -641,9 +731,6 @@ function EmptyCard({ title, message }: { title: string; message: string }) {
   const { tokens } = useDesignSystem();
   return (
     <View style={[styles.emptyCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
-      <View style={[styles.emptyIcon, { backgroundColor: tokens.bgElevated }]}>
-        <SymbolView name={{ ios: 'sparkle', android: 'auto_awesome', web: 'auto_awesome' }} tintColor={tokens.accentPrimary} size={21} />
-      </View>
       <Text style={[styles.cardTitle, { color: tokens.textPrimary }]}>{title}</Text>
       <Text style={[styles.cardSubtitle, styles.centerText, { color: tokens.textMuted }]}>{message}</Text>
     </View>
@@ -653,7 +740,6 @@ function EmptyCard({ title, message }: { title: string; message: string }) {
 function PlanEditor({
   visible,
   editor,
-  categoryKind,
   accounts,
   categories,
   progressByCategory,
@@ -661,10 +747,11 @@ function PlanEditor({
   onSave,
   onError,
   onDeleteCategory,
+  onDeleteBudget,
+  isPastBudgetMonth = false,
 }: {
   visible: boolean;
   editor: EditorState;
-  categoryKind: CategoryKind;
   accounts: AccountItem[];
   categories: { id: string; name: string; icon: string; color: string }[];
   progressByCategory: Map<string, CategoryBudgetProgress>;
@@ -672,12 +759,19 @@ function PlanEditor({
   onSave: (result: () => Promise<void>, message: string) => Promise<void>;
   onError: (message: string) => void;
   onDeleteCategory: (id: string, label: string) => void;
+  onDeleteBudget: (id: string, label: string) => void;
+  isPastBudgetMonth?: boolean;
 }) {
   const db = useSQLiteContext();
   const { tokens, hideBalances } = useDesignSystem();
-  const category = editor?.kind === 'budget' || editor?.kind === 'category'
-    ? categories.find((item) => item.id === editor.categoryId)
-    : undefined;
+  const [selectedBudgetCategoryId, setSelectedBudgetCategoryId] = useState<string | null>(
+    editor?.kind === 'budget' ? editor.categoryId : null
+  );
+  const category = editor?.kind === 'budget'
+    ? categories.find((item) => item.id === selectedBudgetCategoryId)
+    : editor?.kind === 'category'
+      ? categories.find((item) => item.id === editor.categoryId)
+      : undefined;
   const progress = category ? progressByCategory.get(category.id) : undefined;
   const goal = editor?.kind === 'goal' ? editor.goal : undefined;
   const debt = editor?.kind === 'debt' ? editor.debt : undefined;
@@ -699,15 +793,31 @@ function PlanEditor({
     goal?.targetDate ? dateInputValue(goal.targetDate) : debt?.dueDate ? dateInputValue(debt.dueDate) : ''
   );
   const [interval, setInterval] = useState<BudgetInterval>(progress?.interval ?? 'monthly');
-  const [allocationType, setAllocationType] = useState<BudgetAllocationType>(progress?.allocationType ?? 'fixed');
   const [rollover, setRollover] = useState(progress?.rollover ?? false);
-  const [percent, setPercent] = useState(
-    progress?.allocationType === 'percent' ? (progress.allocationValue / 100).toString() : ''
+  const [startFresh, setStartFresh] = useState(progress ? progress.effectiveFrom !== null : false);
+  const hasSavedReset = progress?.effectiveFrom !== null && progress?.effectiveFrom !== undefined;
+  const fullCycleSpentState = useCategoryBudgetFullCycleSpent(
+    editor?.kind === 'budget' ? selectedBudgetCategoryId : null,
+    interval
   );
+  const parsedBudgetAmountCents = useMemo(() => {
+    const cleaned = amount.replace(/,/g, '').trim();
+    if (!cleaned) return null;
+    const value = Number(cleaned);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const cents = Math.round(value * 100);
+    return Number.isSafeInteger(cents) ? cents : null;
+  }, [amount]);
+  const previewLimitCents = parsedBudgetAmountCents ?? progress?.allocatedCents ?? 0;
+  const previewSpentCents = startFresh
+    ? (hasSavedReset && progress ? progress.spentCents : 0)
+    : (fullCycleSpentState.data ?? progress?.spentCents ?? 0);
   const [color, setColor] = useState(category?.color ?? goal?.color ?? CATEGORY_COLORS[0]);
   const [icon, setIcon] = useState(
     goal?.icon ?? category?.icon ?? (editor?.kind === 'goal' ? 'savings' : CATEGORY_ICONS[0])
   );
+  const [iconsExpanded, setIconsExpanded] = useState(false);
+  const [inlineBudgetOpen, setInlineBudgetOpen] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(debt?.accountId ?? null);
   const [linkedGoalAccountId, setLinkedGoalAccountId] = useState<string | null>(goal?.accountId ?? null);
   const [goalImageUri, setGoalImageUri] = useState<string | null>(goal?.imageUri ?? null);
@@ -715,8 +825,33 @@ function PlanEditor({
   const linkedGoalAccounts = accounts;
   const linkedGoalAccount = linkedGoalAccounts.find((account) => account.id === linkedGoalAccountId);
 
+  const trimmedName = name.trim();
+  const normalizedName = trimmedName.toLowerCase();
+  const otherCategories = editor?.kind === 'category'
+    ? categories.filter((item) => item.id !== editor.categoryId)
+    : [];
+  const exactDuplicate = normalizedName.length > 0
+    ? otherCategories.find((item) => item.name.trim().toLowerCase() === normalizedName)
+    : undefined;
+  const similarCategory = !exactDuplicate && normalizedName.length >= 3
+    ? otherCategories.find((item) => {
+        const other = item.name.trim().toLowerCase();
+        return other === `${normalizedName}s` || `${other}s` === normalizedName;
+      })
+    : undefined;
+
+  const rawInlineBudget = amount.replace(/,/g, '').trim();
+  const inlineBudgetEntered = editor?.kind === 'category' && !editor.categoryId && rawInlineBudget.length > 0;
+  const parsedInlineBudget = inlineBudgetEntered ? Number(rawInlineBudget) : null;
+  const inlineBudgetValid = !inlineBudgetEntered || (parsedInlineBudget !== null && Number.isFinite(parsedInlineBudget) && parsedInlineBudget > 0);
+  const hasValidInlineBudget = inlineBudgetEntered && inlineBudgetValid && (parsedInlineBudget ?? 0) > 0;
+
+  const saveDisabled =
+    (editor?.kind === 'category' && (!trimmedName || Boolean(exactDuplicate) || !inlineBudgetValid)) ||
+    (editor?.kind === 'budget' && !selectedBudgetCategoryId);
+
   const title = editor?.kind === 'budget'
-    ? category?.name ?? 'Category budget'
+    ? category?.name ?? 'Set category budget'
     : editor?.kind === 'category'
       ? editor.categoryId ? 'Edit category' : 'New category'
       : editor?.kind === 'goal'
@@ -726,32 +861,58 @@ function PlanEditor({
   const save = async () => {
     if (!editor) return;
     if (editor.kind === 'budget') {
-      const amountCents = allocationType === 'fixed' ? parseCents(amount) : 0;
-      const percentage = allocationType === 'percent' ? Number(percent) : 0;
-      if (allocationType === 'percent' && (!Number.isFinite(percentage) || percentage <= 0 || percentage > 100)) {
-        throw new Error('Enter an income percentage between 0 and 100.');
+      if (isPastBudgetMonth) {
+        throw new Error('Switch to the current or a future month to set a budget.');
       }
+      if (!selectedBudgetCategoryId) throw new Error('Select a category first.');
+      const amountCents = parseCents(amount);
       await onSave(
         () => saveCategoryBudget(db, {
-          categoryId: editor.categoryId,
+          categoryId: selectedBudgetCategoryId,
           interval,
-          allocationType,
+          allocationType: 'fixed',
           amountCents,
-          allocationValue: Math.round(percentage * 100),
+          allocationValue: 0,
           rollover,
+          effectiveFrom: startFresh
+            ? (hasSavedReset && progress ? progress.effectiveFrom : Date.now())
+            : null,
         }),
         'Category budget saved.'
       );
       return;
     }
     if (editor.kind === 'category') {
-      const categoryData = { name, icon, color };
+      if (!trimmedName) throw new Error('Enter a category name.');
+      if (exactDuplicate) throw new Error('This category already exists.');
+      const categoryData = { name: trimmedName, icon, color };
       await onSave(
         async () => {
-          if (editor.categoryId) await updateCategory(db, editor.categoryId, categoryData);
-          else await createCategory(db, { ...categoryData, kind: editor.categoryKind });
+          if (editor.categoryId) {
+            await updateCategory(db, editor.categoryId, categoryData);
+          } else {
+            const createdCategoryId = await createCategory(db, { ...categoryData, kind: 'expense' });
+            if (hasValidInlineBudget) {
+              const amountCents = parseCents(amount);
+              await saveCategoryBudget(db, {
+                categoryId: createdCategoryId,
+                interval,
+                allocationType: 'fixed',
+                amountCents,
+                allocationValue: 0,
+                rollover: false,
+                effectiveFrom: startFresh
+            ? (hasSavedReset && progress ? progress.effectiveFrom : Date.now())
+            : null,
+              });
+            }
+          }
         },
-        editor.categoryId ? 'Category updated.' : 'Category added.'
+        editor.categoryId
+          ? 'Category updated.'
+          : hasValidInlineBudget
+            ? 'Category added & budget set.'
+            : 'Category added.'
       );
       return;
     }
@@ -837,25 +998,43 @@ function PlanEditor({
             {editor?.kind === 'budget' ? (
               <>
                 <Text style={[styles.formHint, { color: tokens.textMuted }]}>Choose the limit, how often it resets, and whether unused funds carry forward.</Text>
-                {categoryKind === 'expense' ? (
-                  <SegmentedControl
-                    options={[{ label: 'Fixed amount', value: 'fixed' }, { label: '% of income', value: 'percent' }]}
-                    value={allocationType}
-                    onValueChange={setAllocationType}
-                  />
+                {editor.categoryId === null ? (
+                  <>
+                    <FieldLabel>Category</FieldLabel>
+                    <View style={styles.chipWrap}>
+                      {categories.map((item) => (
+                        <ChoiceChip
+                          key={item.id}
+                          label={item.name}
+                          selected={selectedBudgetCategoryId === item.id}
+                          onPress={() => setSelectedBudgetCategoryId(item.id)}
+                        />
+                      ))}
+                    </View>
+                  </>
                 ) : null}
-                <FieldLabel>{categoryKind === 'expense' ? 'Budget amount' : 'Income target'} {allocationType === 'percent' ? '(% of income)' : '(PHP)'}</FieldLabel>
+                <FieldLabel>Budget amount (₱)</FieldLabel>
                 <TextInput
                   keyboardType="decimal-pad"
-                  placeholder={allocationType === 'percent' ? '20' : '5000.00'}
+                  placeholder="5000.00"
                   placeholderTextColor={tokens.textMuted}
-                  value={allocationType === 'percent' ? percent : amount}
-                  onChangeText={allocationType === 'percent' ? setPercent : (value) => setAmount(formatAmountInput(value))}
+                  value={amount}
+                  onChangeText={(value) => setAmount(formatAmountInput(value))}
                   onBlur={() => {
-                    if (allocationType === 'fixed' && amount) setAmount(formatAmountInput(amount, true));
+                    if (amount) setAmount(formatAmountInput(amount, true));
                   }}
                   style={[styles.input, { backgroundColor: tokens.bgCard, borderColor: tokens.border, color: tokens.textPrimary }]}
                 />
+                <View style={styles.chipWrap}>
+                  {['500', '1000', '2000', '5000'].map((preset) => (
+                    <ChoiceChip
+                      key={preset}
+                      label={`₱${Number(preset).toLocaleString('en-PH')}`}
+                      selected={amount.replace(/,/g, '') === `${preset}.00` || amount.replace(/,/g, '') === preset}
+                      onPress={() => setAmount(formatAmountInput(preset, true))}
+                    />
+                  ))}
+                </View>
                 <FieldLabel>Interval</FieldLabel>
                 <View style={styles.chipWrap}>
                   {INTERVAL_OPTIONS.map((item) => (
@@ -869,17 +1048,23 @@ function PlanEditor({
                   </View>
                   <Switch value={rollover} onValueChange={setRollover} trackColor={{ true: tokens.accentPrimary }} />
                 </View>
-                {progress ? (
-                  <Text style={[styles.formHint, { color: tokens.textMuted }]}>
-                    Current period: {hideBalances ? '••••••' : formatMoney(progress.spentCents)} used of {hideBalances ? '••••••' : formatMoney(progress.allocatedCents)}
-                  </Text>
-                ) : null}
-                {progress ? (
+                <View style={[styles.switchRow, { borderColor: tokens.border }]}>
+                  <View style={styles.switchCopy}>
+                    <Text style={[styles.fieldLabel, { color: tokens.textPrimary }]}>Start fresh from now</Text>
+                    <Text style={[styles.formHint, { color: tokens.textMuted }]}>
+                      {startFresh
+                        ? 'Reset tracking from right now (older expenses excluded)'
+                        : 'Count all expenses across the entire current period'}
+                    </Text>
+                  </View>
+                  <Switch value={startFresh} onValueChange={setStartFresh} trackColor={{ true: tokens.accentPrimary }} />
+                </View>
+                <Text style={[styles.formHint, { color: tokens.textMuted }]}>
+                  Current period: {hideBalances ? '••••••' : formatMoney(previewSpentCents)} used of {hideBalances ? '••••••' : formatMoney(previewLimitCents)}
+                </Text>
+                {progress && selectedBudgetCategoryId ? (
                   <Pressable
-                    onPress={() => void onSave(
-                      () => deleteCategoryBudget(db, editor.categoryId),
-                      'Category budget removed.'
-                    )}
+                    onPress={() => onDeleteBudget(selectedBudgetCategoryId, category?.name ?? 'this')}
                     style={styles.deleteAction}>
                     <SymbolView name={{ ios: 'trash', android: 'delete', web: 'delete' }} tintColor={tokens.statusExpense} size={17} />
                     <Text style={[styles.deleteText, { color: tokens.statusExpense }]}>Remove budget</Text>
@@ -890,28 +1075,181 @@ function PlanEditor({
 
             {editor?.kind === 'category' ? (
               <>
-                <FieldLabel>Category name</FieldLabel>
-                <TextInput
-                  value={name}
-                  onChangeText={setName}
-                  placeholder="e.g. Pet care"
-                  placeholderTextColor={tokens.textMuted}
-                  style={[styles.input, { backgroundColor: tokens.bgCard, borderColor: tokens.border, color: tokens.textPrimary }]}
-                />
-                <FieldLabel>Icon</FieldLabel>
-                <View style={styles.chipWrap}>
-                  {CATEGORY_ICONS.map((item) => (
-                    <Pressable key={item} onPress={() => setIcon(item)} style={[styles.iconChoice, { backgroundColor: icon === item ? `${color}25` : tokens.bgCard, borderColor: icon === item ? color : tokens.border }]}>
-                      <SymbolView name={iconName(item)} tintColor={icon === item ? color : tokens.textMuted} size={18} />
-                    </Pressable>
-                  ))}
+                <View style={styles.previewLabelRow}>
+                  <FieldLabel>Category name</FieldLabel>
+                  {name.length >= 18 ? (
+                    <Text style={[styles.charHint, { color: name.length >= 24 ? tokens.statusWarning : tokens.textMuted }]}>
+                      {name.length}/24
+                    </Text>
+                  ) : null}
                 </View>
+                <View style={styles.namePreviewRow}>
+                  <View style={[styles.livePreviewBadge, { backgroundColor: `${color}22`, borderColor: `${color}55` }]}>
+                    <SymbolView name={iconName(icon)} tintColor={color} size={20} />
+                  </View>
+                  <TextInput
+                    value={name}
+                    onChangeText={setName}
+                    maxLength={24}
+                    placeholder="e.g. Pet care"
+                    placeholderTextColor={tokens.textMuted}
+                    style={[styles.input, styles.nameInputFlex, { backgroundColor: tokens.bgCard, borderColor: exactDuplicate ? tokens.statusExpense : tokens.border, color: tokens.textPrimary }]}
+                  />
+                </View>
+                {exactDuplicate ? (
+                  <Text style={[styles.validationText, { color: tokens.statusExpense }]}>
+                    This category already exists
+                  </Text>
+                ) : similarCategory ? (
+                  <Text style={[styles.validationText, { color: tokens.statusWarning }]}>
+                    Similar to existing category: {similarCategory.name}
+                  </Text>
+                ) : null}
+
+                <View style={styles.pickerHeaderRow}>
+                  <FieldLabel>Icon</FieldLabel>
+                  <Pressable hitSlop={8} onPress={() => setIconsExpanded((prev) => !prev)}>
+                    <Text style={[styles.moreLessText, { color: tokens.accentPrimary }]}>
+                      {iconsExpanded ? 'Less' : 'More'}
+                    </Text>
+                  </Pressable>
+                </View>
+                <View style={styles.iconGrid}>
+                  {(iconsExpanded ? CATEGORY_ICONS : CATEGORY_ICONS.slice(0, 6)).map((item) => {
+                    const selected = icon === item;
+                    return (
+                      <Pressable
+                        key={item}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => setIcon(item)}
+                        style={[
+                          styles.iconGridCell,
+                          {
+                            backgroundColor: selected ? `${color}22` : tokens.bgCard,
+                            borderColor: selected ? color : tokens.border,
+                          },
+                        ]}>
+                        <SymbolView name={iconName(item)} tintColor={selected ? color : tokens.textMuted} size={20} />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
                 <FieldLabel>Color</FieldLabel>
                 <View style={styles.colorRow}>
-                  {CATEGORY_COLORS.map((item) => (
-                    <Pressable key={item} accessibilityLabel={`Select ${item} category color`} onPress={() => setColor(item)} style={[styles.colorChoice, { backgroundColor: item, borderColor: color === item ? tokens.textPrimary : 'transparent' }]} />
-                  ))}
+                  {CATEGORY_COLORS.map((item) => {
+                    const selected = color === item;
+                    return (
+                      <Pressable
+                        key={item}
+                        accessibilityLabel={`Select ${item} category color`}
+                        accessibilityState={{ selected }}
+                        onPress={() => setColor(item)}
+                        style={[styles.colorChoice, { backgroundColor: item }]}>
+                        {selected ? (
+                          <SymbolView
+                            name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+                            tintColor="#FFFFFF"
+                            size={15}
+                          />
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
                 </View>
+
+                {!editor.categoryId ? (
+                  <View style={[styles.inlineBudgetCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setInlineBudgetOpen((prev) => !prev)}
+                      style={styles.inlineBudgetHeader}>
+                      <View style={styles.inlineBudgetCopy}>
+                        <Text style={[styles.fieldLabel, { color: tokens.textPrimary, marginTop: 0 }]}>
+                          Set a budget now (optional)
+                        </Text>
+                        <Text style={[styles.formHint, { color: tokens.textMuted }]}>
+                          Leave blank to add it as unbudgeted
+                        </Text>
+                      </View>
+                      <SymbolView
+                        name={{
+                          ios: inlineBudgetOpen ? 'chevron.up' : 'chevron.down',
+                          android: inlineBudgetOpen ? 'expand_less' : 'expand_more',
+                          web: inlineBudgetOpen ? 'expand_less' : 'expand_more',
+                        }}
+                        tintColor={tokens.textMuted}
+                        size={18}
+                      />
+                    </Pressable>
+
+                    {inlineBudgetOpen ? (
+                      <View style={styles.inlineBudgetBody}>
+                        <TextInput
+                          keyboardType="decimal-pad"
+                          placeholder="₱0.00"
+                          placeholderTextColor={tokens.textMuted}
+                          value={amount}
+                          onChangeText={(value) => setAmount(formatAmountInput(value))}
+                          onBlur={() => {
+                            if (amount) setAmount(formatAmountInput(amount, true));
+                          }}
+                          style={[
+                            styles.input,
+                            {
+                              backgroundColor: tokens.bgApp,
+                              borderColor: inlineBudgetValid ? tokens.border : tokens.statusExpense,
+                              color: tokens.textPrimary,
+                            },
+                          ]}
+                        />
+                        {!inlineBudgetValid ? (
+                          <Text style={[styles.validationText, { color: tokens.statusExpense }]}>
+                            Enter a valid limit greater than 0
+                          </Text>
+                        ) : null}
+                        <View style={styles.chipWrap}>
+                          {['500', '1000', '2000', '5000'].map((preset) => (
+                            <ChoiceChip
+                              key={preset}
+                              label={`₱${Number(preset).toLocaleString('en-PH')}`}
+                              selected={amount.replace(/,/g, '') === `${preset}.00` || amount.replace(/,/g, '') === preset}
+                              onPress={() => setAmount(formatAmountInput(preset, true))}
+                            />
+                          ))}
+                        </View>
+                        {hasValidInlineBudget ? (
+                          <>
+                            <FieldLabel>Interval</FieldLabel>
+                            <View style={styles.chipWrap}>
+                              {INTERVAL_OPTIONS.map((item) => (
+                                <ChoiceChip
+                                  key={item.value}
+                                  label={item.label}
+                                  selected={interval === item.value}
+                                  onPress={() => setInterval(item.value)}
+                                />
+                              ))}
+                            </View>
+                            <View style={[styles.switchRow, { borderColor: tokens.border }]}>
+                              <View style={styles.switchCopy}>
+                                <Text style={[styles.fieldLabel, { color: tokens.textPrimary }]}>Start fresh from today</Text>
+                                <Text style={[styles.formHint, { color: tokens.textMuted }]}>
+                                  {startFresh
+                                    ? 'Earlier transactions will not deduct from this budget'
+                                    : 'Include earlier transactions in this period'}
+                                </Text>
+                              </View>
+                              <Switch value={startFresh} onValueChange={setStartFresh} trackColor={{ true: tokens.accentPrimary }} />
+                            </View>
+                          </>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+
                 {editor.categoryId ? (
                   <Pressable onPress={() => onDeleteCategory(editor.categoryId ?? '', name)} style={styles.deleteAction}>
                     <SymbolView name={{ ios: 'trash', android: 'delete', web: 'delete' }} tintColor={tokens.statusExpense} size={17} />
@@ -1037,9 +1375,20 @@ function PlanEditor({
                 ) : null}
               </>
             ) : null}
-            <AppButton onPress={handleSave} style={styles.saveButton}>
+            <AppButton
+              onPress={handleSave}
+              disabled={saveDisabled}
+              style={[styles.saveButton, saveDisabled && { opacity: 0.45 }]}>
               <Text style={[styles.buttonText, { color: tokens.bgApp }]}>
-                {editor?.kind === 'goal' && goal ? 'Save changes' : editor?.kind === 'debt' && debt ? 'Save changes' : 'Save'}
+                {editor?.kind === 'category' && !editor.categoryId
+                  ? hasValidInlineBudget
+                    ? 'Save & set budget'
+                    : 'Add category'
+                  : editor?.kind === 'goal' && goal
+                    ? 'Save changes'
+                    : editor?.kind === 'debt' && debt
+                      ? 'Save changes'
+                      : 'Save'}
               </Text>
             </AppButton>
           </ScrollView>
@@ -1192,11 +1541,15 @@ function ConfirmDelete({
       <View style={styles.confirmHost}>
         <Pressable style={styles.modalScrim} onPress={onCancel} />
         <View style={[styles.confirmCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
-          <Text style={[styles.sheetTitle, styles.confirmTitle, { color: tokens.textPrimary }]}>Delete {item?.label}?</Text>
+          <Text style={[styles.sheetTitle, styles.confirmTitle, { color: tokens.textPrimary }]}>
+            {item?.kind === 'budget' ? `Delete ${item.label} budget?` : `Delete ${item?.label}?`}
+          </Text>
           <Text style={[styles.cardSubtitle, styles.confirmMessage, { color: tokens.textMuted }]}>
             {item?.kind === 'category'
               ? 'The category budget will be removed. Existing transactions will remain in your history.'
-              : 'This cannot be undone.'}
+              : item?.kind === 'budget'
+                ? 'The budget limit will be removed. Your category and transactions will remain.'
+                : 'This cannot be undone.'}
           </Text>
           <View style={styles.confirmActions}>
             <View style={styles.confirmActionCell}>
@@ -1225,7 +1578,11 @@ const styles = StyleSheet.create({
   headerCopyWithBack: { marginLeft: 12 },
   title: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5, marginTop: 42 },
   headerSubtitle: { fontSize: 12, fontWeight: '500' },
-  summaryCard: { padding: 18, borderRadius: 25, borderWidth: 1, gap: 15 },
+  overviewContent: { gap: 22 },
+  overviewSection: { gap: 12 },
+  overviewHeading: { paddingHorizontal: 2 },
+  sectionList: { gap: 12 },
+  summaryCard: { padding: 18, borderRadius: 24, borderWidth: 1, gap: 15 },
   summaryTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   summaryIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   summaryText: { flex: 1, gap: 4 },
@@ -1236,10 +1593,14 @@ const styles = StyleSheet.create({
   progressTrack: { height: 8, borderRadius: 99, overflow: 'hidden' },
   progressTrackCompact: { height: 5, marginTop: 7 },
   progressFill: { height: '100%', borderRadius: 99 },
-  summaryFoot: { flexDirection: 'row', justifyContent: 'space-between' },
+  summaryFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  summaryCta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  summaryCtaText: { fontWeight: '700' },
   smallText: { fontSize: 12, fontWeight: '600' },
+  pressed: { opacity: 0.7 },
+  cardPressed: { opacity: 0.9, transform: [{ scale: 0.985 }] },
   sectionHeading: { fontSize: 17, fontWeight: '800', letterSpacing: -0.25 },
-  sectionCard: { minHeight: 112, padding: 15, borderRadius: 22, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 13 },
+  sectionCard: { minHeight: 96, padding: 16, borderRadius: 22, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 14 },
   sectionIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   sectionCopy: { flex: 1, gap: 4 },
   cardTitle: { fontSize: 15, fontWeight: '700' },
@@ -1316,8 +1677,22 @@ const styles = StyleSheet.create({
   datePickerActions: { minHeight: 46, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
   datePickerAction: { minWidth: 68, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   datePickerActionText: { fontSize: 14, fontWeight: '700' },
-  colorRow: { flexDirection: 'row', gap: 12 },
-  colorChoice: { width: 32, height: 32, borderRadius: 16, borderWidth: 3 },
+  colorRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  colorChoice: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  previewLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  charHint: { fontSize: 11, fontWeight: '600', marginTop: 4 },
+  namePreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  livePreviewBadge: { width: 48, height: 48, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' },
+  nameInputFlex: { flex: 1 },
+  validationText: { fontSize: 11, fontWeight: '600', marginTop: -4 },
+  pickerHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  moreLessText: { fontSize: 12, fontWeight: '700', marginTop: 4 },
+  iconGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
+  iconGridCell: { width: 48, height: 48, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  inlineBudgetCard: { borderRadius: 16, borderWidth: 1, padding: 12, gap: 10, marginTop: 2 },
+  inlineBudgetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  inlineBudgetCopy: { flex: 1, gap: 2 },
+  inlineBudgetBody: { gap: 10 },
   deleteAction: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 11 },
   deleteText: { fontSize: 13, fontWeight: '700' },
   saveButton: { marginTop: 4 },

@@ -3,7 +3,6 @@ import type { ComponentProps } from 'react';
 import { useEffect, useState } from 'react';
 import { useSQLiteContext } from 'expo-sqlite';
 import {
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +20,7 @@ import {
   TransactionDetailsModal,
 } from '@/components/transaction-details-modal';
 import {
+  getBudgetIntervalLabel,
   getMonthKey,
   recordActiveDay,
   useCategoryBudgetProgress,
@@ -40,6 +40,7 @@ import {
 type HomeDashboardProps = {
   onOpenHistory: () => void;
   onOpenSettings: () => void;
+  onOpenCategoryBudget: () => void;
 };
 
 const MASKED_BALANCE = '••••••';
@@ -49,7 +50,11 @@ const spendingPeriodOptions = [
   { label: 'Month', value: 'month' },
 ] as const;
 
-export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardProps) {
+export function HomeDashboard({
+  onOpenHistory,
+  onOpenSettings,
+  onOpenCategoryBudget,
+}: HomeDashboardProps) {
   const db = useSQLiteContext();
   const { tokens, resolvedTheme, setPreference, hideBalances, setHideBalances } = useDesignSystem();
   const netWorth = useNetWorth();
@@ -89,8 +94,6 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
   const spendingData = spending.data;
   const recentTransactions = recent.data ?? [];
   const maxPeriodSpend = Math.max(...(spendingData?.buckets.map((bucket) => bucket.amountCents) ?? []), 1);
-  const spentToday = daySnapshot?.spentTodayCents ?? 0;
-  const dailyBudget = daySnapshot?.dailyBudgetCents ?? 0;
   const displayAmount = (cents: number) => (hideBalances ? MASKED_BALANCE : formatMoney(cents));
   const dashboardError =
     netWorth.error ??
@@ -230,29 +233,6 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
           </Animated.View>
 
           <Animated.View
-            entering={FadeInDown.duration(320).delay(120)}
-            style={[
-              styles.brandCard,
-              { backgroundColor: tokens.bgElevated, borderColor: tokens.border },
-            ]}>
-            <Image
-              source={require('../../assets/images/sinop.png')}
-              accessibilityLabel="Sinop logo"
-              resizeMode="contain"
-              style={styles.brandMark}
-            />
-            <View style={styles.brandCopy}>
-              <Text style={[styles.brandEyebrow, { color: tokens.accentPrimary }]}>SINOP · YOUR MONEY, IN FOCUS</Text>
-              <Text style={[styles.brandTitle, { color: tokens.textPrimary }]}>
-                Small steps. Big freedom.
-              </Text>
-              <Text style={[styles.brandDescription, { color: tokens.textMuted }]}>
-                Build better money habits, one day at a time.
-              </Text>
-            </View>
-          </Animated.View>
-
-          <Animated.View
             entering={FadeInDown.duration(320).delay(180)}
             style={[
               styles.spendingCard,
@@ -287,37 +267,36 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
               onValueChange={setSpendingPeriod}
             />
 
-            {spendingPeriod === 'day' ? (
-              snapshot.error ? (
+            {spendingPeriod !== 'day' ? (
+              spending.error ? (
                 <Text style={[styles.inlineError, { color: tokens.statusExpense }]}>
-                  Daily budget unavailable: {snapshot.error.message}
+                  Spending chart unavailable: {spending.error.message}
                 </Text>
+              ) : spending.loading && !spending.data ? (
+                <View style={styles.chartLoading}>
+                  <Text style={[styles.summaryFootnote, { color: tokens.textMuted }]}>
+                    Loading spending…
+                  </Text>
+                </View>
               ) : (
-                <DailyBudgetProgress
-                  spentToday={spendingData?.totalCents ?? spentToday}
-                  dailyBudget={dailyBudget}
-                  remaining={dailyBudget - (spendingData?.totalCents ?? spentToday)}
-                  overBudget={dailyBudget > 0 && (spendingData?.totalCents ?? spentToday) > dailyBudget}
-                  displayAmount={displayAmount}
+                <SpendingPeriodChart
+                  summary={spendingData}
+                  maxAmount={maxPeriodSpend}
                   tokens={tokens}
+                  hideBalances={hideBalances}
                 />
               )
-            ) : spending.error ? (
-              <Text style={[styles.inlineError, { color: tokens.statusExpense }]}>
-                Spending chart unavailable: {spending.error.message}
-              </Text>
-            ) : spending.loading && !spending.data ? (
-              <View style={styles.chartLoading}>
-                <Text style={[styles.summaryFootnote, { color: tokens.textMuted }]}>
-                  Loading spending…
-                </Text>
-              </View>
-            ) : (
-              <SpendingPeriodChart
-                summary={spendingData}
-                maxAmount={maxPeriodSpend}
+            ) : null}
+
+            {spending.error ? null : (
+              <SpendingSplitBreakdown
+                totalCents={spendingData?.totalCents ?? 0}
+                budgetedCents={spendingData?.budgetedCents ?? 0}
+                unbudgetedCents={spendingData?.unbudgetedCents ?? 0}
+                hasTransactions={spendingData?.hasTransactions ?? false}
+                displayAmount={displayAmount}
+                onPress={onOpenCategoryBudget}
                 tokens={tokens}
-                hideBalances={hideBalances}
               />
             )}
           </Animated.View>
@@ -353,13 +332,14 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
           ) : recentTransactions.length > 0 ? (
             <View style={[styles.activityList, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
               {recentTransactions.map((transaction, index) => (
-                <TransactionRow
-                  key={transaction.id}
-                  transaction={transaction}
-                  hideBalances={hideBalances}
-                  isLast={index === recentTransactions.length - 1}
-                  onPress={() => setSelectedTransaction(transaction)}
-                />
+                  <TransactionRow
+                    key={transaction.id}
+                    transaction={transaction}
+                    now={now}
+                    hideBalances={hideBalances}
+                    isLast={index === recentTransactions.length - 1}
+                    onPress={() => setSelectedTransaction(transaction)}
+                  />
               ))}
             </View>
           ) : (
@@ -394,65 +374,90 @@ export function HomeDashboard({ onOpenHistory, onOpenSettings }: HomeDashboardPr
                 <View>
                   <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>Budget check-in</Text>
                   <Text style={[styles.sectionSubtitle, { color: tokens.textMuted }]}>
-                    This month · spending vs. category limit
+                   Your active category budgets
                   </Text>
                 </View>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={onOpenCategoryBudget}
+                  style={styles.viewAllButton}>
+                  <Text style={[styles.viewAllText, { color: tokens.accentPrimary }]}>Manage</Text>
+                  <SymbolView
+                    name={{ ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' }}
+                    tintColor={tokens.accentPrimary}
+                    size={13}
+                  />
+                </Pressable>
               </View>
               <View style={[styles.categoryList, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
                 {categoryBudgets.data.map((category, index) => (
-                  <View
+                  <Pressable
                     key={category.categoryId}
-                    style={[
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${category.name} in Category budget`}
+                    onPress={onOpenCategoryBudget}
+                    style={({ pressed }) => [
                       styles.categoryItem,
+                      pressed && styles.rowPressed,
                     ]}>
                     {index > 0 ? <View style={[styles.categoryDivider, { backgroundColor: tokens.border }]} /> : null}
-                    <View style={styles.categoryLine}>
-                      <View style={[styles.categoryDot, { backgroundColor: category.color }]} />
-                      <Text numberOfLines={1} style={[styles.categoryName, { color: tokens.textPrimary }]}>
-                        {category.name}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.categoryPercent,
-                          { color: tokens.textPrimary },
-                        ]}>
-                        {displayAmount(category.spentCents)}
-                        <Text style={{ color: tokens.textMuted }}>
-                          {' / '}
-                          {displayAmount(category.allocatedCents)}
+                    <View style={styles.categoryRowContent}>
+                      <View style={styles.categoryCopy}>
+                        <View style={styles.categoryLine}>
+                          <View style={[styles.categoryDot, { backgroundColor: category.color }]} />
+                          <Text numberOfLines={1} style={[styles.categoryName, { color: tokens.textPrimary }]}>
+                            {category.name}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.categoryPercent,
+                              { color: tokens.textPrimary },
+                            ]}>
+                            {displayAmount(category.spentCents)}
+                            <Text style={{ color: tokens.textMuted }}>
+                              {' / '}
+                              {displayAmount(category.allocatedCents)}
+                            </Text>
+                          </Text>
+                        </View>
+                        <View style={[styles.categoryProgressTrack, { backgroundColor: tokens.bgElevated }]}>
+                          <View
+                            style={[
+                              styles.categoryProgressFill,
+                              {
+                                backgroundColor: category.isOverBudget ? tokens.statusExpense : category.color,
+                                width: `${Math.min(category.percentage, 100)}%`,
+                              },
+                            ]}
+                          />
+                        </View>
+                        <Text
+                          style={[
+                            styles.categoryBudgetStatus,
+                            {
+                              color: category.allocatedCents === 0
+                                ? tokens.statusWarning
+                                : category.isOverBudget
+                                  ? tokens.statusExpense
+                                  : tokens.textMuted,
+                            },
+                          ]}>
+                          {category.allocatedCents === 0
+                            ? 'No category limit set'
+                            : category.isOverBudget
+                              ? `${displayAmount(category.spentCents - category.allocatedCents)} over limit`
+                              : `${displayAmount(category.allocatedCents - category.spentCents)} left`}
+                          {category.allocatedCents > 0 ? ` · ${Math.round(category.percentage)}% used` : ''}
+                          {` · ${getBudgetIntervalLabel(category.interval)}`}
                         </Text>
-                      </Text>
-                    </View>
-                    <View style={[styles.categoryProgressTrack, { backgroundColor: tokens.bgElevated }]}>
-                      <View
-                        style={[
-                          styles.categoryProgressFill,
-                          {
-                            backgroundColor: category.isOverBudget ? tokens.statusExpense : category.color,
-                            width: `${Math.min(category.percentage, 100)}%`,
-                          },
-                        ]}
+                      </View>
+                      <SymbolView
+                        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                        tintColor={tokens.textMuted}
+                        size={14}
                       />
                     </View>
-                    <Text
-                      style={[
-                        styles.categoryBudgetStatus,
-                        {
-                          color: category.allocatedCents === 0
-                            ? tokens.statusWarning
-                            : category.isOverBudget
-                              ? tokens.statusExpense
-                              : tokens.textMuted,
-                        },
-                      ]}>
-                      {category.allocatedCents === 0
-                        ? 'No category limit set'
-                        : category.isOverBudget
-                          ? `${displayAmount(category.spentCents - category.allocatedCents)} over limit`
-                          : `${displayAmount(category.allocatedCents - category.spentCents)} left`}
-                      {category.allocatedCents > 0 ? ` · ${Math.round(category.percentage)}% used` : ''}
-                    </Text>
-                  </View>
+                  </Pressable>
                 ))}
               </View>
             </View>
@@ -571,9 +576,7 @@ function SpendingPeriodChart({
                     {
                       height,
                       backgroundColor:
-                        index === buckets.length - 1 && bucket.amountCents > 0
-                          ? tokens.accentPrimary
-                          : tokens.border,
+                        bucket.amountCents > 0 ? tokens.accentPrimary : tokens.border,
                     },
                   ]}
                 />
@@ -592,75 +595,103 @@ function SpendingPeriodChart({
   );
 }
 
-function DailyBudgetProgress({
-  spentToday,
-  dailyBudget,
-  remaining,
-  overBudget,
+function SpendingSplitBreakdown({
+  totalCents,
+  budgetedCents,
+  unbudgetedCents,
+  hasTransactions,
   displayAmount,
+  onPress,
   tokens,
 }: {
-  spentToday: number;
-  dailyBudget: number;
-  remaining: number;
-  overBudget: boolean;
+  totalCents: number;
+  budgetedCents: number;
+  unbudgetedCents: number;
+  hasTransactions: boolean;
   displayAmount: (cents: number) => string;
+  onPress: () => void;
   tokens: ReturnType<typeof useDesignSystem>['tokens'];
 }) {
-  const progress = dailyBudget > 0 ? Math.min(spentToday / dailyBudget, 1) : 0;
+  const budgetedPct = totalCents > 0 ? (budgetedCents / totalCents) * 100 : 0;
+  const unbudgetedPct = totalCents > 0 ? (unbudgetedCents / totalCents) * 100 : 0;
+
   return (
-    <View style={styles.dailyBudget}>
-      <View style={styles.dailyBudgetHeading}>
-        <Text style={[styles.summaryFootnote, { color: tokens.textMuted }]}>Daily budget</Text>
-        <Text style={[styles.dailyBudgetAmount, { color: tokens.textPrimary }]}>
-          {dailyBudget > 0 ? displayAmount(dailyBudget) : 'Not set'}
+    <View style={styles.splitContainer}>
+      {hasTransactions && totalCents > 0 ? (
+        <>
+          <View
+            accessibilityLabel={`Spending split: ${Math.round(budgetedPct)} percent budgeted, ${Math.round(unbudgetedPct)} percent unbudgeted or other`}
+            style={[styles.splitBarTrack, { backgroundColor: tokens.bgElevated }]}>
+            {budgetedCents > 0 ? (
+              <View
+                style={[
+                  styles.splitBarSegment,
+                  { backgroundColor: tokens.accentPrimary, width: `${budgetedPct}%` },
+                ]}
+              />
+            ) : null}
+            {unbudgetedCents > 0 ? (
+              <View
+                style={[
+                  styles.splitBarSegment,
+                  { backgroundColor: tokens.border, width: `${unbudgetedPct}%` },
+                ]}
+              />
+            ) : null}
+          </View>
+          <View style={styles.splitLegendRow}>
+            <View style={styles.splitLegendItem}>
+              <View style={[styles.splitLegendDot, { backgroundColor: tokens.accentPrimary }]} />
+              <Text numberOfLines={1} style={[styles.splitLegendLabel, { color: tokens.textMuted }]}>
+                Budgeted:{' '}
+                <Text style={[styles.splitLegendValue, { color: tokens.textPrimary }]}>
+                  {displayAmount(budgetedCents)}
+                </Text>
+              </Text>
+            </View>
+            <View style={styles.splitLegendItem}>
+              <View style={[styles.splitLegendDot, { backgroundColor: tokens.border }]} />
+              <Text numberOfLines={1} style={[styles.splitLegendLabel, { color: tokens.textMuted }]}>
+                Unbudgeted / other:{' '}
+                <Text style={[styles.splitLegendValue, { color: tokens.textPrimary }]}>
+                  {displayAmount(unbudgetedCents)}
+                </Text>
+              </Text>
+            </View>
+          </View>
+        </>
+      ) : (
+        <Text style={[styles.splitEmptyHint, { color: tokens.textMuted }]}>
+          No expenses recorded in this period
         </Text>
-      </View>
-      <View
-        accessibilityLabel={
-          dailyBudget > 0
-            ? `${Math.round((spentToday / dailyBudget) * 100)} percent of daily budget spent`
-            : 'Daily budget not set'
-        }
-        accessibilityRole="progressbar"
-        accessibilityValue={{
-          min: 0,
-          max: dailyBudget || 1,
-          now: Math.min(spentToday, dailyBudget || 1),
-        }}
-        style={[styles.progressTrack, { backgroundColor: tokens.bgElevated }]}>
-        <View
-          style={[
-            styles.progressFill,
-            {
-              backgroundColor: overBudget ? tokens.statusExpense : tokens.accentPrimary,
-              width: `${dailyBudget > 0 ? Math.max(progress * 100, spentToday > 0 ? 2 : 0) : 0}%`,
-            },
-          ]}
+      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Manage category limits"
+        onPress={onPress}
+        style={({ pressed }) => [styles.splitFooterRow, pressed && styles.rowPressed]}>
+        <Text style={[styles.splitFooterText, { color: tokens.accentPrimary }]}>
+          Manage category limits
+        </Text>
+        <SymbolView
+          name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+          tintColor={tokens.accentPrimary}
+          size={12}
         />
-      </View>
-      <Text
-        style={[
-          styles.remainingText,
-          { color: overBudget ? tokens.statusExpense : tokens.accentPrimary },
-        ]}>
-        {dailyBudget > 0
-          ? overBudget
-            ? `${displayAmount(Math.abs(remaining))} over today’s budget`
-            : `${displayAmount(remaining)} left today`
-          : 'Set a daily budget in Plan to track your limit'}
-      </Text>
+      </Pressable>
     </View>
   );
 }
 
 function TransactionRow({
   transaction,
+  now,
   hideBalances,
   isLast,
   onPress,
 }: {
   transaction: RecentTransaction;
+  now: Date;
   hideBalances: boolean;
   isLast: boolean;
   onPress: () => void;
@@ -684,10 +715,7 @@ function TransactionRow({
       : transaction.type === 'expense'
         ? `−${formatMoney(transaction.amountCents)}`
         : formatMoney(transaction.amountCents);
-  const time = new Intl.DateTimeFormat(undefined, {
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(new Date(transaction.timestamp));
+  const when = formatRelativeTimestamp(transaction.timestamp, now);
   const detail =
     transaction.type === 'transfer'
       ? `${transaction.accountName} → ${transaction.transferAccountName ?? 'Account'}`
@@ -710,7 +738,7 @@ function TransactionRow({
           {transaction.title}
         </Text>
         <Text numberOfLines={1} style={[styles.transactionDetail, { color: tokens.textMuted }]}>
-          {time} · {detail}
+          {when} · {detail}
         </Text>
       </View>
       <Text
@@ -721,6 +749,24 @@ function TransactionRow({
       </Text>
     </Pressable>
   );
+}
+
+function formatRelativeTimestamp(timestamp: number, now: Date): string {
+  const date = new Date(timestamp);
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dateStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const dayDiff = Math.round((todayStart - dateStart) / 86_400_000);
+  if (dayDiff === 0) return `Today, ${time}`;
+  if (dayDiff === 1) return `Yesterday, ${time}`;
+  const shortDate = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+  return `${shortDate}, ${time}`;
 }
 
 function getTransactionIcon(type: TransactionType): ComponentProps<typeof SymbolView>['name'] {
@@ -752,15 +798,19 @@ function formatCompactMoney(cents: number): string {
 
 function getSpendingCaption(period: SpendingPeriod, hasTransactions: boolean): string {
   if (!hasTransactions) {
-    return period === 'day' ? 'No expenses today' : 'No expenses this period';
+    return period === 'day'
+      ? 'No expenses today'
+      : period === 'week'
+        ? 'No expenses this week'
+        : 'No expenses this month';
   }
   if (period === 'day') {
     return 'Spent today';
   }
   if (period === 'week') {
-    return 'Total · last 7 days';
+    return 'Spent this week';
   }
-  return `Total · ${new Intl.DateTimeFormat(undefined, { month: 'long' }).format(new Date())} to date`;
+  return 'Spent this month';
 }
 
 const styles = StyleSheet.create({
@@ -836,8 +886,9 @@ const styles = StyleSheet.create({
   netWorthCard: {
     borderWidth: 1,
     borderRadius: 22,
-    padding: 18,
-    gap: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    gap: 6,
   },
   cardHeadingRow: {
     flexDirection: 'row',
@@ -867,38 +918,6 @@ const styles = StyleSheet.create({
   },
   netWorthCaption: {
     fontSize: 11,
-  },
-  brandCard: {
-    minHeight: 112,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 22,
-    padding: 16,
-    gap: 15,
-  },
-  brandMark: {
-    width: 64,
-    height: 64,
-    borderRadius: 16,
-  },
-  brandCopy: {
-    flex: 1,
-    gap: 4,
-  },
-  brandEyebrow: {
-    fontSize: 8,
-    fontWeight: '800',
-    letterSpacing: 0.7,
-  },
-  brandTitle: {
-    fontSize: 16,
-    lineHeight: 20,
-    fontWeight: '700',
-  },
-  brandDescription: {
-    fontSize: 11,
-    lineHeight: 16,
   },
   spendingCard: {
     borderWidth: 1,
@@ -930,12 +949,37 @@ const styles = StyleSheet.create({
     borderRadius: 15,
   },
   dailyBudget: {
-    gap: 10,
+    gap: 8,
   },
   dailyBudgetHeading: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  budgetLabelGroup: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  budgetRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  budgetSubnote: {
+    fontSize: 9,
+    lineHeight: 12,
+  },
+  budgetStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  rowPressed: {
+    opacity: 0.72,
   },
   dailyBudgetAmount: {
     fontSize: 13,
@@ -1093,8 +1137,59 @@ const styles = StyleSheet.create({
   categorySection: {
     gap: 10,
   },
+  splitContainer: {
+    gap: 8,
+  },
+  splitBarTrack: {
+    height: 6,
+    borderRadius: 3,
+    overflow: 'hidden',
+    flexDirection: 'row',
+  },
+  splitBarSegment: {
+    height: '100%',
+  },
+  splitLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  splitLegendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  splitLegendDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  splitLegendLabel: {
+    fontSize: 10,
+    fontWeight: '500',
+  },
+  splitLegendValue: {
+    fontWeight: '700',
+  },
+  splitEmptyHint: {
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  splitFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 4,
+  },
+  splitFooterText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
   categoryHeading: {
     flexDirection: 'row',
+    alignItems: 'flex-end',
     justifyContent: 'space-between',
   },
   categoryList: {
@@ -1107,6 +1202,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 7,
     paddingVertical: 11,
+  },
+  categoryRowContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  categoryCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 7,
   },
   categoryLine: {
     flexDirection: 'row',

@@ -107,6 +107,7 @@ export type CategoryBudgetProgress = {
   allocationType: BudgetAllocationType;
   allocationValue: number;
   rollover: boolean;
+  effectiveFrom: number | null;
 };
 
 export type BudgetInterval = 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'annual';
@@ -194,6 +195,9 @@ export type WalletIncomePeriod = 'week' | 'month' | 'all';
 export type SpendingPeriodSummary = {
   period: SpendingPeriod;
   totalCents: number;
+  budgetedCents: number;
+  unbudgetedCents: number;
+  uncategorizedCents: number;
   hasTransactions: boolean;
   buckets: { key: string; label: string; amountCents: number }[];
 };
@@ -413,6 +417,7 @@ export async function initializeDatabase(db: SQLiteDatabase): Promise<void> {
         CHECK (allocation_type IN ('fixed', 'percent')),
       allocation_value INTEGER NOT NULL DEFAULT 0 CHECK (allocation_value >= 0),
       rollover INTEGER NOT NULL DEFAULT 0 CHECK (rollover IN (0, 1)),
+      effective_from INTEGER,
       PRIMARY KEY (budget_id, category_id)
     );
 
@@ -543,6 +548,11 @@ export async function initializeDatabase(db: SQLiteDatabase): Promise<void> {
   if (!budgetLimitColumnNames.has('rollover')) {
     await db.execAsync(
       'ALTER TABLE budget_category_limits ADD COLUMN rollover INTEGER NOT NULL DEFAULT 0'
+    );
+  }
+  if (!budgetLimitColumnNames.has('effective_from')) {
+    await db.execAsync(
+      'ALTER TABLE budget_category_limits ADD COLUMN effective_from INTEGER'
     );
   }
   const personalGoalColumns = await db.getAllAsync<{ name: string }>(
@@ -1046,11 +1056,11 @@ export async function getTodaysSnapshot(
   const configuredExpenseBudgets = categoryBudgets.filter((item) => item.kind === 'expense');
   const dailyBudgetCents = configuredExpenseBudgets.length
     ? configuredExpenseBudgets.reduce(
-        (total, item) => total + Math.floor(item.allocatedCents / getIntervalDayCount(item.interval, now)),
+        (total, item) => total + normalizeBudgetToPeriodCents(item.allocatedCents, item.interval, 'day', now),
         0
       )
     : budget?.total_limit_cents
-      ? Math.floor(budget.total_limit_cents / totalDaysInMonth)
+      ? Math.round(budget.total_limit_cents / totalDaysInMonth)
       : 0;
 
   return {
@@ -1079,6 +1089,7 @@ export async function getCategoryBudgetProgress(
     allocation_type: BudgetAllocationType;
     allocation_value: number;
     rollover: number;
+    effective_from: number | null;
   }>(
     `SELECT
        c.id AS category_id,
@@ -1090,7 +1101,8 @@ export async function getCategoryBudgetProgress(
        l.interval,
        l.allocation_type,
        l.allocation_value,
-       l.rollover
+       l.rollover,
+       l.effective_from
      FROM budget_category_limits l
      JOIN budgets b ON b.id = l.budget_id
      JOIN categories c ON c.id = l.category_id
@@ -1106,6 +1118,9 @@ export async function getCategoryBudgetProgress(
   const currentMonth = getMonthKey(now) === month;
   const progress = await Promise.all(rows.map(async (row) => {
     const bounds = currentMonth ? getIntervalBounds(row.interval, now) : monthStart;
+    const effectiveStart = row.effective_from !== null
+      ? Math.max(bounds.start, row.effective_from)
+      : bounds.start;
     const transactionType = row.kind;
     const [spentRow, incomeRow] = await Promise.all([
       db.getFirstAsync<{ amount_cents: number }>(
@@ -1114,7 +1129,7 @@ export async function getCategoryBudgetProgress(
          WHERE category_id = ? AND type = ? AND timestamp >= ? AND timestamp < ?`,
         row.category_id,
         transactionType,
-        bounds.start,
+        effectiveStart,
         bounds.end
       ),
       row.allocation_type === 'percent'
@@ -1122,7 +1137,7 @@ export async function getCategoryBudgetProgress(
             `SELECT COALESCE(SUM(amount_cents), 0) AS amount_cents
              FROM transactions
              WHERE type = 'income' AND timestamp >= ? AND timestamp < ?`,
-            bounds.start,
+            effectiveStart,
             bounds.end
           )
         : Promise.resolve(null),
@@ -1133,7 +1148,7 @@ export async function getCategoryBudgetProgress(
         ? Math.floor((incomeCents * row.allocation_value) / 10_000)
         : row.allocated_cents;
     const spentCents = spentRow?.amount_cents ?? 0;
-    if (row.rollover && currentMonth) {
+    if (row.rollover && currentMonth && (row.effective_from === null || row.effective_from < bounds.start)) {
       const previousBounds = getIntervalBounds(row.interval, new Date(bounds.start - 1));
       const [previousSpent, previousIncome] = await Promise.all([
         db.getFirstAsync<{ amount_cents: number }>(
@@ -1181,12 +1196,118 @@ export async function getCategoryBudgetProgress(
       allocationType: row.allocation_type,
       allocationValue: row.allocation_value,
       rollover: row.rollover === 1,
+      effectiveFrom: row.effective_from ?? null,
     };
   }));
   return progress;
 }
 
-function getIntervalBounds(interval: BudgetInterval, date: Date): { start: number; end: number } {
+export async function getCategoryBudgetTransactions(
+  db: SQLiteDatabase,
+  categoryId: string,
+  interval: BudgetInterval,
+  effectiveFrom: number | null,
+  month: string = getMonthKey()
+): Promise<RecentTransaction[]> {
+  validateMonth(month);
+  const now = new Date();
+  const currentMonth = getMonthKey(now) === month;
+  const bounds = currentMonth ? getIntervalBounds(interval, now) : getMonthBounds(month);
+  const effectiveStart = effectiveFrom !== null
+    ? Math.max(bounds.start, effectiveFrom)
+    : bounds.start;
+
+  const rows = await db.getAllAsync<{
+    id: string;
+    title: string;
+    type: TransactionType;
+    amount_cents: number;
+    timestamp: number;
+    account_id: string;
+    account_name: string;
+    account_bg_color: string;
+    account_text_color: string;
+    account_icon: string;
+    category_id: string | null;
+    category_name: string | null;
+    category_color: string | null;
+    category_icon: string | null;
+    transfer_account_id: string | null;
+    image_uri: string | null;
+  }>(
+    `SELECT
+       t.id,
+       t.title,
+       t.type,
+       t.amount_cents,
+       t.timestamp,
+       a.id AS account_id,
+       a.name AS account_name,
+       a.bg_color AS account_bg_color,
+       a.text_color AS account_text_color,
+       a.icon AS account_icon,
+       t.category_id,
+       t.transfer_account_id,
+       t.image_uri,
+       c.name AS category_name,
+       c.color AS category_color,
+       c.icon AS category_icon
+     FROM transactions t
+     JOIN accounts a ON a.id = t.account_id
+     LEFT JOIN categories c ON c.id = t.category_id
+     WHERE t.category_id = ?
+       AND t.type = 'expense'
+       AND t.timestamp >= ?
+       AND t.timestamp < ?
+     ORDER BY t.timestamp DESC, t.id DESC`,
+    categoryId,
+    effectiveStart,
+    bounds.end
+  );
+
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    type: row.type,
+    amountCents: row.amount_cents,
+    timestamp: row.timestamp,
+    accountId: row.account_id,
+    accountName: row.account_name,
+    accountBgColor: row.account_bg_color,
+    accountTextColor: row.account_text_color,
+    accountIcon: row.account_icon,
+    categoryName: row.category_name,
+    categoryColor: row.category_color,
+    categoryIcon: row.category_icon,
+    transferAccountName: null,
+    categoryId: row.category_id,
+    transferAccountId: row.transfer_account_id,
+    imageUri: row.image_uri,
+  }));
+}
+
+export async function getCategoryBudgetFullCycleSpent(
+  db: SQLiteDatabase,
+  categoryId: string,
+  interval: BudgetInterval,
+  month: string = getMonthKey()
+): Promise<number> {
+  validateMonth(month);
+  const now = new Date();
+  const currentMonth = getMonthKey(now) === month;
+  const bounds = currentMonth ? getIntervalBounds(interval, now) : getMonthBounds(month);
+  const row = await db.getFirstAsync<{ amount_cents: number }>(
+    `SELECT COALESCE(SUM(amount_cents), 0) AS amount_cents
+     FROM transactions
+     WHERE category_id = ? AND type = 'expense' AND timestamp >= ? AND timestamp < ?`,
+    categoryId,
+    bounds.start,
+    bounds.end
+  );
+  return row?.amount_cents ?? 0;
+}
+
+export function getIntervalBounds(interval: BudgetInterval, date: Date): { start: number; end: number } {
   const start = new Date(date);
   start.setHours(0, 0, 0, 0);
   if (interval === 'daily') {
@@ -1219,6 +1340,38 @@ function getIntervalBounds(interval: BudgetInterval, date: Date): { start: numbe
   const end = new Date(start);
   end.setMonth(end.getMonth() + 1);
   return { start: start.getTime(), end: end.getTime() };
+}
+
+export function getBudgetIntervalLabel(interval: BudgetInterval): string {
+  switch (interval) {
+    case 'daily':
+      return 'Daily';
+    case 'weekly':
+      return 'Weekly';
+    case 'biweekly':
+      return '2 Weeks';
+    case 'monthly':
+      return 'Monthly';
+    case 'annual':
+      return 'Yearly';
+  }
+}
+
+export function normalizeBudgetToPeriodCents(
+  allocatedCents: number,
+  interval: BudgetInterval,
+  period: SpendingPeriod,
+  date: Date = new Date()
+): number {
+  const sourceDays = getIntervalDayCount(interval, date);
+  const targetDays =
+    period === 'day'
+      ? 1
+      : period === 'week'
+        ? 7
+        : new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  if (sourceDays === targetDays) return allocatedCents;
+  return Math.round((allocatedCents * targetDays) / sourceDays);
 }
 
 function getIntervalDayCount(interval: BudgetInterval, date: Date): number {
@@ -1455,9 +1608,12 @@ export async function claimBudgetAlert(
   categoryId: string,
   interval: BudgetInterval,
   threshold: 80 | 100,
-  now: Date = new Date()
+  now: Date = new Date(),
+  effectiveFrom: number | null = null
 ): Promise<boolean> {
-  const periodStart = getIntervalBounds(interval, now).start;
+  const periodStart = effectiveFrom !== null
+    ? Math.max(getIntervalBounds(interval, now).start, effectiveFrom)
+    : getIntervalBounds(interval, now).start;
   const result = await db.runAsync(
     `INSERT OR IGNORE INTO budget_alert_log (category_id, period_start, threshold, notified_at)
      VALUES (?, ?, ?, ?)`,
@@ -1653,15 +1809,23 @@ export async function getSpendingPeriodSummary(
     bucketCount = Math.ceil(now.getDate() / 7);
   }
 
-  const rows = await db.getAllAsync<{ timestamp: number; amount_cents: number }>(
-    `SELECT timestamp, amount_cents
+  const rows = await db.getAllAsync<{
+    timestamp: number;
+    amount_cents: number;
+    category_id: string | null;
+  }>(
+    `SELECT timestamp, amount_cents, category_id
      FROM transactions
      WHERE type = 'expense' AND timestamp >= ? AND timestamp < ?`,
     start.getTime(),
     end.getTime()
   );
   const amounts = new Map<number, number>();
+  let uncategorizedCents = 0;
   for (const row of rows) {
+    if (!row.category_id) {
+      uncategorizedCents += row.amount_cents;
+    }
     const transactionDate = new Date(row.timestamp);
     let bucketIndex: number;
     if (period === 'day') {
@@ -1696,9 +1860,33 @@ export async function getSpendingPeriodSummary(
     };
   });
 
+  const month = getMonthKey(now);
+  const categoryBudgets = await getCategoryBudgetProgress(db, month, 'expense');
+  const activeBudgetByCategory = new Map(
+    categoryBudgets
+      .filter((item) => item.allocatedCents > 0)
+      .map((item) => [item.categoryId, item.effectiveFrom])
+  );
+
+  let budgetedCents = 0;
+  let unbudgetedCents = 0;
+  for (const row of rows) {
+    if (row.category_id && activeBudgetByCategory.has(row.category_id)) {
+      const effectiveFrom = activeBudgetByCategory.get(row.category_id) ?? null;
+      if (effectiveFrom === null || row.timestamp >= effectiveFrom) {
+        budgetedCents += row.amount_cents;
+        continue;
+      }
+    }
+    unbudgetedCents += row.amount_cents;
+  }
+
   return {
     period,
     totalCents: buckets.reduce((total, bucket) => total + bucket.amountCents, 0),
+    budgetedCents,
+    unbudgetedCents,
+    uncategorizedCents,
     hasTransactions: rows.length > 0,
     buckets,
   };
@@ -2344,6 +2532,7 @@ export async function saveCategoryBudget(
     amountCents: number;
     allocationValue?: number;
     rollover: boolean;
+    effectiveFrom?: number | null;
   }
 ): Promise<void> {
   const month = input.month ?? getMonthKey();
@@ -2378,21 +2567,23 @@ export async function saveCategoryBudget(
     await db.runAsync(
       `INSERT INTO budget_category_limits
         (budget_id, category_id, allocated_amount_cents, interval, allocation_type,
-         allocation_value, rollover)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+         allocation_value, rollover, effective_from)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(budget_id, category_id) DO UPDATE SET
          allocated_amount_cents = excluded.allocated_amount_cents,
          interval = excluded.interval,
          allocation_type = excluded.allocation_type,
          allocation_value = excluded.allocation_value,
-         rollover = excluded.rollover`,
+         rollover = excluded.rollover,
+         effective_from = excluded.effective_from`,
       budgetId,
       input.categoryId,
       input.allocationType === 'fixed' ? input.amountCents : 0,
       input.interval,
       input.allocationType,
       allocationValue,
-      input.rollover ? 1 : 0
+      input.rollover ? 1 : 0,
+      input.effectiveFrom === undefined ? Date.now() : input.effectiveFrom
     );
   });
   notifyLiveQueries();
@@ -2637,6 +2828,37 @@ export function useCategoryBudgetProgress(
     `category-budget-progress-${kind}`,
     (db) => getCategoryBudgetProgress(db, month, kind),
     [month, kind]
+  );
+}
+
+export function useCategoryBudgetTransactions(
+  categoryId: string | null,
+  interval: BudgetInterval,
+  effectiveFrom: number | null,
+  month: string = getMonthKey()
+): LiveQueryState<RecentTransaction[]> {
+  return useLiveQuery(
+    `category-budget-tx-${categoryId ?? 'none'}-${interval}-${effectiveFrom ?? 'full'}-${month}`,
+    (db) =>
+      categoryId
+        ? getCategoryBudgetTransactions(db, categoryId, interval, effectiveFrom, month)
+        : Promise.resolve([]),
+    [categoryId, interval, effectiveFrom, month]
+  );
+}
+
+export function useCategoryBudgetFullCycleSpent(
+  categoryId: string | null,
+  interval: BudgetInterval,
+  month: string = getMonthKey()
+): LiveQueryState<number> {
+  return useLiveQuery(
+    `category-budget-full-spent-${categoryId ?? 'none'}-${interval}-${month}`,
+    (db) =>
+      categoryId
+        ? getCategoryBudgetFullCycleSpent(db, categoryId, interval, month)
+        : Promise.resolve(0),
+    [categoryId, interval, month]
   );
 }
 

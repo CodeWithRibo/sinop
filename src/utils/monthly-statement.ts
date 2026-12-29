@@ -5,7 +5,7 @@ import { File, Paths } from 'expo-file-system';
 import { EncodingType, writeAsStringAsync } from 'expo-file-system/legacy';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { getTransactionsForMonth, type HistoryTransaction } from '@/db';
+import { getAllTransactions, getTransactionsForMonth, type HistoryTransaction } from '@/db';
 
 function escapeHtml(value: string): string {
   return value
@@ -50,13 +50,9 @@ function transactionDetail(transaction: HistoryTransaction): string {
 
 function statementHtml(
   transactions: HistoryTransaction[],
-  year: number,
-  monthIndex: number
+  rangeLabel: string,
+  emptyMessage: string = 'No transactions recorded for this period.'
 ): string {
-  const monthLabel = new Intl.DateTimeFormat(undefined, {
-    month: 'long',
-    year: 'numeric',
-  }).format(new Date(year, monthIndex, 1));
   const income = transactions
     .filter((item) => item.type === 'income' || (item.type === 'beginning_balance' && item.direction === 'in'))
     .reduce((sum, item) => sum + item.amountCents, 0);
@@ -97,20 +93,14 @@ function statementHtml(
   </style></head>
   <body>
     <header class="brand"><div class="mark"><svg width="30" height="30" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="15" stroke="#71B879" stroke-width="2.4"/><path d="M12 25V17h3v8m3 0V12h3v13m3 0v-6h3v6" stroke="#F3F7F1" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="m9 30 22-21" stroke="#71B879" stroke-width="2.4" stroke-linecap="round"/></svg></div><div class="brand-name">SINOP</div></header>
-    <div class="eyebrow">PERSONAL FINANCE STATEMENT</div><h1>${escapeHtml(monthLabel)}</h1>
+    <div class="eyebrow">PERSONAL FINANCE STATEMENT</div><h1>${escapeHtml(rangeLabel)}</h1>
     <section class="summary"><div class="metric"><span>INCOME</span><strong>${escapeHtml(money(income))}</strong></div><div class="metric"><span>EXPENSES</span><strong>${escapeHtml(money(expenses))}</strong></div><div class="metric"><span>TRANSACTIONS</span><strong>${transactions.length}</strong></div></section>
-    ${transactions.length ? `<table><thead><tr><th>DATE</th><th>DESCRIPTION</th><th>TYPE</th><th>AMOUNT</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="empty">No transactions recorded for this month.</p>'}
+    ${transactions.length ? `<table><thead><tr><th>DATE</th><th>DESCRIPTION</th><th>TYPE</th><th>AMOUNT</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="empty">${escapeHtml(emptyMessage)}</p>`}
     <p class="foot">Generated locally by Sinop · Amounts shown in PHP</p>
   </body></html>`;
 }
 
-export async function exportMonthlyStatement(
-  db: SQLiteDatabase,
-  year: number,
-  monthIndex: number
-): Promise<void> {
-  const transactions = await getTransactionsForMonth(db, year, monthIndex);
-  const html = statementHtml(transactions, year, monthIndex);
+async function shareStatementPdf(html: string, filenamePrefix: string): Promise<void> {
   if (Platform.OS === 'web') {
     await Print.printAsync({ html });
     return;
@@ -122,10 +112,7 @@ export async function exportMonthlyStatement(
   if (!(await Sharing.isAvailableAsync())) {
     throw new Error('File sharing is not available on this device.');
   }
-  const shareFile = new File(
-    Paths.cache,
-    `sinop-statement-${year}-${monthIndex + 1}-${Date.now()}.pdf`
-  );
+  const shareFile = new File(Paths.cache, `${filenamePrefix}-${Date.now()}.pdf`);
   await writeAsStringAsync(shareFile.uri, base64, {
     encoding: EncodingType.Base64,
   });
@@ -134,4 +121,59 @@ export async function exportMonthlyStatement(
     mimeType: 'application/pdf',
     UTI: '.pdf',
   });
+}
+
+function formatRangeKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export async function exportMonthlyStatement(
+  db: SQLiteDatabase,
+  year: number,
+  monthIndex: number
+): Promise<void> {
+  const transactions = await getTransactionsForMonth(db, year, monthIndex);
+  const monthLabel = new Intl.DateTimeFormat(undefined, {
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(year, monthIndex, 1));
+  const html = statementHtml(
+    transactions,
+    monthLabel,
+    'No transactions recorded for this month.'
+  );
+  await shareStatementPdf(html, `sinop-statement-${year}-${monthIndex + 1}`);
+}
+
+export async function exportStatementForRange(
+  db: SQLiteDatabase,
+  startDate: Date,
+  endDate: Date
+): Promise<void> {
+  const start = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate(), 0, 0, 0, 0);
+  const end = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate(), 23, 59, 59, 999);
+  if (start.getTime() > end.getTime()) {
+    throw new Error('Start date must be on or before end date.');
+  }
+  const all = await getAllTransactions(db);
+  const transactions = all.filter(
+    (item) => item.timestamp >= start.getTime() && item.timestamp <= end.getTime()
+  );
+  const fmt = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const rangeLabel = `${fmt.format(start)} – ${fmt.format(end)}`;
+  const html = statementHtml(
+    transactions,
+    rangeLabel,
+    'No transactions recorded for this date range.'
+  );
+  await shareStatementPdf(
+    html,
+    `sinop-statement-${formatRangeKey(start)}-to-${formatRangeKey(end)}`
+  );
 }

@@ -102,7 +102,7 @@ const categorySymbols: Record<string, SymbolName> = {
   redeem: { ios: 'gift.fill', android: 'redeem', web: 'redeem' },
   refresh: { ios: 'arrow.uturn.backward', android: 'refresh', web: 'refresh' },
   restaurant: { ios: 'fork.knife', android: 'restaurant', web: 'restaurant' },
-  savings: { ios: 'sparkles', android: 'savings', web: 'savings' },
+  savings: { ios: 'dollarsign.circle.fill', android: 'savings', web: 'savings' },
   school: { ios: 'graduationcap.fill', android: 'school', web: 'school' },
   shopping_bag: { ios: 'bag.fill', android: 'shopping_bag', web: 'shopping_bag' },
   smartphone: { ios: 'iphone', android: 'smartphone', web: 'smartphone' },
@@ -221,6 +221,23 @@ function QuickTransactionForm({
   const amountCents = Math.round(amountValue * 100);
   const adjustDiffCents =
     type === 'adjust' && selectedAccount ? amountCents - selectedAccount.balanceCents : 0;
+  const effectiveBalanceCents = selectedAccount
+    ? selectedAccount.balanceCents +
+      (mode === 'edit' &&
+      initialTransaction &&
+      initialTransaction.type === 'expense' &&
+      initialTransaction.accountId === selectedAccount.id
+        ? initialTransaction.amountCents
+        : 0)
+    : 0;
+  const exceedsBalance =
+    type === 'expense' &&
+    Boolean(selectedAccount) &&
+    Number.isFinite(amountValue) &&
+    amountValue > 0 &&
+    Number.isSafeInteger(amountCents) &&
+    amountCents > effectiveBalanceCents;
+  const projectedBalanceCents = effectiveBalanceCents - amountCents;
   const canSave =
     Boolean(selectedAccountId) &&
     (type !== 'transfer' ||
@@ -445,6 +462,40 @@ function QuickTransactionForm({
                   {amount || '0'}
                 </Text>
               </Pressable>
+
+              {exceedsBalance && selectedAccount ? (
+                <View
+                  accessibilityLiveRegion="polite"
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    backgroundColor: `${tokens.statusWarning}18`,
+                    borderColor: `${tokens.statusWarning}45`,
+                  }}>
+                  <SymbolView
+                    name={{ ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }}
+                    tintColor={tokens.statusWarning}
+                    size={15}
+                  />
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 12,
+                      lineHeight: 17,
+                      fontWeight: '600',
+                      color: tokens.textPrimary,
+                    }}>
+                    {`This will bring ${selectedAccount.name} to ${
+                      hideBalances ? '••••••' : `−${formatMoney(Math.abs(projectedBalanceCents))}`
+                    }. You can still save and update your balance later.`}
+                  </Text>
+                </View>
+              ) : null}
 
 
               <TextInput

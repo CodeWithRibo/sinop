@@ -56,15 +56,23 @@ export async function scheduleDailyLoggingReminder(
 
 export async function sendBudgetThresholdNotification(
   categoryName: string,
-  threshold: 80 | 100
+  threshold: 75 | 80 | 90 | 100,
+  detail?: { title?: string; body?: string }
 ): Promise<void> {
+  const defaultTitle =
+    threshold >= 100
+      ? `${categoryName} exceeded`
+      : threshold >= 90
+        ? `${categoryName} near limit`
+        : 'Budget heads up';
+  const defaultBody =
+    threshold >= 100
+      ? `${categoryName} has reached its budget limit.`
+      : `${categoryName} spending has reached ${threshold}% of its budget.`;
   await Notifications.scheduleNotificationAsync({
     content: {
-      title: threshold === 100 ? 'Budget limit reached' : 'Budget getting close',
-      body:
-        threshold === 100
-          ? `${categoryName} has reached its budget limit.`
-          : `${categoryName} spending has reached 80% of its budget.`,
+      title: detail?.title ?? defaultTitle,
+      body: detail?.body ?? defaultBody,
       data: { sinopType: 'budget-alert', categoryName, threshold },
     },
     trigger: null,

@@ -39,6 +39,7 @@ type HistorySection = {
   dateDescription: string;
   incomingCents: number;
   expenseCents: number;
+  endOfDayBalanceCents?: number;
   data: HistoryTransaction[];
 };
 type TransactionEditor = { transaction: AccountTransaction; mode: 'edit' | 'duplicate' } | null;
@@ -186,6 +187,34 @@ export default function HistoryScreen() {
     return result;
   }, [accounts, history.data]);
 
+  const netWorthByDateKey = useMemo(() => {
+    const result = new Map<string, number>();
+    const includedAccountIds = new Set(
+      accounts
+        .filter((account) => !account.isArchived && !account.excludeFromNetWorth)
+        .map((account) => account.id)
+    );
+    let runningNetWorth = accounts
+      .filter((account) => includedAccountIds.has(account.id))
+      .reduce((sum, account) => sum + account.balanceCents, 0);
+    const sorted = [...(history.data ?? [])].sort((a, b) => b.timestamp - a.timestamp);
+    for (const tx of sorted) {
+      const key = localDateKey(new Date(tx.timestamp));
+      if (!result.has(key)) {
+        result.set(key, runningNetWorth);
+      }
+      if (!includedAccountIds.has(tx.accountId)) continue;
+      if (tx.type === 'income') {
+        runningNetWorth -= tx.amountCents;
+      } else if (tx.type === 'expense') {
+        runningNetWorth += tx.amountCents;
+      } else if (tx.type === 'beginning_balance') {
+        runningNetWorth -= tx.direction === 'in' ? tx.amountCents : -tx.amountCents;
+      }
+    }
+    return result;
+  }, [accounts, history.data]);
+
   const visibleTransactions = useMemo(() => {
     const text = query.trim().toLocaleLowerCase();
     const validFrom = dateFromKey(dateFromFilter) ? dateFromFilter : null;
@@ -249,10 +278,11 @@ export default function HistoryScreen() {
         }).format(date),
         incomingCents,
         expenseCents,
+        endOfDayBalanceCents: netWorthByDateKey.get(dateKey),
         data: collapsedDates.has(dateKey) ? [] : transactions,
       };
     });
-  }, [collapsedDates, todayKey, visibleTransactions]);
+  }, [collapsedDates, netWorthByDateKey, todayKey, visibleTransactions]);
   const hasExpandedSection = sections.some((section) => section.data.length > 0);
 
   const setRangeBoundary = (target: 'from' | 'to', date: Date) => {
@@ -372,6 +402,11 @@ export default function HistoryScreen() {
               <View>
                 <Text style={[styles.dayTitle, { color: tokens.textPrimary }]}>{section.title}</Text>
                 <Text style={[styles.dayDate, { color: tokens.textMuted }]}>{section.dateDescription}</Text>
+                {section.endOfDayBalanceCents !== undefined ? (
+                  <Text style={[styles.dayBalance, { color: tokens.textMuted }]}>
+                    Net Worth: {hideBalances ? '••••' : formatMoney(section.endOfDayBalanceCents)}
+                  </Text>
+                ) : null}
               </View>
             </View>
             <View style={styles.dayTotals}>
@@ -837,6 +872,7 @@ const styles = StyleSheet.create({
   dayTitleBlock: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 },
   dayTitle: { fontSize: 16, fontWeight: '800' },
   dayDate: { marginTop: 2, fontSize: 10, fontWeight: '600', letterSpacing: 0.6, textTransform: 'uppercase' },
+  dayBalance: { marginTop: 2, fontSize: 10, fontWeight: '700' },
   dayTotals: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   totalPill: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 10, fontSize: 10, fontWeight: '800' },
   rowContainer: { paddingTop: 11 },

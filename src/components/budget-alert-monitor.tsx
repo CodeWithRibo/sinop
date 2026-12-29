@@ -24,7 +24,7 @@ export function BudgetAlertMonitor() {
     for (const budget of budgets.data) {
       for (const threshold of [80, 100] as const) {
         if (budget.percentage < threshold) continue;
-        const key = `${budget.categoryId}:${budget.interval}:${threshold}`;
+        const key = `${budget.categoryId}:${budget.interval}:${budget.effectiveFrom ?? 'period'}:${threshold}`;
         if (inFlight.current.has(key)) continue;
         inFlight.current.add(key);
         void (async () => {
@@ -33,7 +33,9 @@ export function BudgetAlertMonitor() {
               db,
               budget.categoryId,
               budget.interval,
-              threshold
+              threshold,
+              undefined,
+              budget.effectiveFrom
             );
             if (shouldNotify) {
               await sendBudgetThresholdNotification(budget.name, threshold);

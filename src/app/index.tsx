@@ -7,6 +7,7 @@ export default function HomeScreen() {
     <HomeDashboard
       onOpenHistory={() => router.navigate('/history')}
       onOpenSettings={() => router.navigate('/settings')}
+      onOpenCategoryBudget={() => router.navigate({ pathname: '/plan', params: { section: 'budgets' } })}
     />
   );
 }

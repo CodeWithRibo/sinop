@@ -25,7 +25,7 @@ const categorySymbols: Record<string, SymbolName> = {
   redeem: { ios: 'gift.fill', android: 'redeem', web: 'redeem' },
   refresh: { ios: 'arrow.uturn.backward', android: 'refresh', web: 'refresh' },
   restaurant: { ios: 'fork.knife', android: 'restaurant', web: 'restaurant' },
-  savings: { ios: 'sparkles', android: 'savings', web: 'savings' },
+  savings: { ios: 'dollarsign.circle.fill', android: 'savings', web: 'savings' },
   school: { ios: 'graduationcap.fill', android: 'school', web: 'school' },
   shopping_bag: { ios: 'bag.fill', android: 'shopping_bag', web: 'shopping_bag' },
   smartphone: { ios: 'iphone', android: 'smartphone', web: 'smartphone' },

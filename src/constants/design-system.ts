@@ -1,6 +1,6 @@
 export type ResolvedTheme = 'dark' | 'light';
 export type ThemePreference = ResolvedTheme | 'system';
-export type ThemePalette = 'forest' | 'ocean' | 'warm';
+export type ThemePalette = 'forest' | 'ocean' | 'warm' | 'pink';
 
 export type DesignTokenSet = {
   bgApp: string;
@@ -92,6 +92,32 @@ export const themePalettes: Record<ThemePalette, Record<ResolvedTheme, DesignTok
       statusExpense: '#C94D47',
       statusWarning: '#A87516',
       border: '#E7D9C9',
+    },
+  },
+  pink: {
+    dark: {
+      bgApp: '#0D090B',
+      bgCard: '#171014',
+      bgElevated: 'rgba(236, 72, 153, 0.14)',
+      textPrimary: '#FDF2F8',
+      textMuted: '#C4A1B3',
+      accentPrimary: '#EC4899',
+      statusIncome: '#72C58A',
+      statusExpense: '#F87171',
+      statusWarning: '#E8C36E',
+      border: '#831843',
+    },
+    light: {
+      bgApp: '#FFF5F8',
+      bgCard: '#FFFFFF',
+      bgElevated: '#FCE7F3',
+      textPrimary: '#2D1020',
+      textMuted: '#7E5469',
+      accentPrimary: '#EC4899',
+      statusIncome: '#2F8C4B',
+      statusExpense: '#C94D47',
+      statusWarning: '#A87516',
+      border: '#F9A8D4',
     },
   },
 };

@@ -21,19 +21,20 @@ import { useDesignSystem } from '@/components/design-system-provider';
 import { useToast } from '@/components/toast-provider';
 import { CHANGELOG } from '@/constants/changelog';
 import { themePalettes, type ThemePalette, type ThemePreference } from '@/constants/design-system';
-import { resetFinancialData, updateUserMeta, useUserMeta } from '@/db';
+import { resetFinancialData, updateUserMeta, useAllTransactions, useUserMeta } from '@/db';
 import {
   requestNotificationPermission,
   scheduleDailyLoggingReminder,
   sendTestNotification,
 } from '@/utils/notifications';
-import { exportMonthlyStatement } from '@/utils/monthly-statement';
+import { exportMonthlyStatement, exportStatementForRange } from '@/utils/monthly-statement';
 import { clearFinanceImageStorage } from '@/utils/finance-image-storage';
 
 const paletteOptions: { key: ThemePalette; label: string }[] = [
   { key: 'forest', label: 'Forest' },
   { key: 'ocean', label: 'Ocean' },
   { key: 'warm', label: 'Warm' },
+  { key: 'pink', label: 'Pink' },
 ];
 
 const themeOptions: { key: ThemePreference; label: string; caption: string }[] = [
@@ -51,9 +52,18 @@ function formatTime(hour: number, minute: number): string {
 export default function SettingsScreen() {
   const db = useSQLiteContext();
   const meta = useUserMeta();
+  const allTransactions = useAllTransactions();
   const { tokens, preference, resolvedTheme, palette, setPreference, setPalette } = useDesignSystem();
   const { showToast } = useToast();
   const [selectedMonth, setSelectedMonth] = useState(() => new Date());
+  const [exportMode, setExportMode] = useState<'month' | 'range'>('month');
+  const [rangeStart, setRangeStart] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [rangeEnd, setRangeEnd] = useState(() => new Date());
+  const [rangePickerTarget, setRangePickerTarget] = useState<'start' | 'end' | null>(null);
+  const [editedRangeDate, setEditedRangeDate] = useState<Date | null>(null);
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [editedReminderTime, setEditedReminderTime] = useState<Date | null>(null);
   const [working, setWorking] = useState(false);
@@ -65,6 +75,70 @@ export default function SettingsScreen() {
     () => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(selectedMonth),
     [selectedMonth]
   );
+  const shortDateFormatter = useMemo(
+    () => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }),
+    []
+  );
+  const fullDateFormatter = useMemo(
+    () => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
+    []
+  );
+  const rangeStartMs = new Date(
+    rangeStart.getFullYear(),
+    rangeStart.getMonth(),
+    rangeStart.getDate(),
+    0,
+    0,
+    0,
+    0
+  ).getTime();
+  const rangeEndMs = new Date(
+    rangeEnd.getFullYear(),
+    rangeEnd.getMonth(),
+    rangeEnd.getDate(),
+    23,
+    59,
+    59,
+    999
+  ).getTime();
+  const isRangeValid = rangeStartMs <= rangeEndMs;
+  const rangeLabel = `${shortDateFormatter.format(rangeStart)} – ${shortDateFormatter.format(rangeEnd)}`;
+  const monthStartMs = new Date(
+    selectedMonth.getFullYear(),
+    selectedMonth.getMonth(),
+    1,
+    0,
+    0,
+    0,
+    0
+  ).getTime();
+  const monthEndMs = new Date(
+    selectedMonth.getFullYear(),
+    selectedMonth.getMonth() + 1,
+    0,
+    23,
+    59,
+    59,
+    999
+  ).getTime();
+  const rangeTxCount = useMemo(() => {
+    if (!isRangeValid) return 0;
+    return (allTransactions.data ?? []).filter(
+      (tx) => tx.timestamp >= rangeStartMs && tx.timestamp <= rangeEndMs
+    ).length;
+  }, [allTransactions.data, isRangeValid, rangeEndMs, rangeStartMs]);
+  const monthTxCount = useMemo(() => {
+    return (allTransactions.data ?? []).filter(
+      (tx) => tx.timestamp >= monthStartMs && tx.timestamp <= monthEndMs
+    ).length;
+  }, [allTransactions.data, monthEndMs, monthStartMs]);
+  const activeTxCount = exportMode === 'month' ? monthTxCount : rangeTxCount;
+  const exportButtonLabel =
+    exportMode === 'month'
+      ? `Export ${monthLabel} as PDF`
+      : `Export ${rangeLabel} as PDF`;
+  const canExport =
+    !working && (exportMode === 'month' ? monthTxCount > 0 : isRangeValid && rangeTxCount > 0);
 
   const runAction = async (action: () => Promise<void>, successMessage: string) => {
     setError(null);
@@ -186,6 +260,28 @@ export default function SettingsScreen() {
 
   const stepMonth = (amount: number) => {
     setSelectedMonth((current) => new Date(current.getFullYear(), current.getMonth() + amount, 1));
+  };
+
+  const openRangeDatePicker = (target: 'start' | 'end') => {
+    const initialDate = target === 'start' ? rangeStart : rangeEnd;
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: initialDate,
+        mode: 'date',
+        display: 'calendar',
+        onChange: (_event, selectedDate) => {
+          if (!selectedDate) return;
+          if (target === 'start') {
+            setRangeStart(selectedDate);
+          } else {
+            setRangeEnd(selectedDate);
+          }
+        },
+      });
+    } else {
+      setEditedRangeDate(initialDate);
+      setRangePickerTarget(target);
+    }
   };
 
   return (
@@ -330,38 +426,127 @@ export default function SettingsScreen() {
         </SettingsSection>
 
         <SettingsSection title="Monthly statement" subtitle="Export a complete transaction statement as a PDF" tokens={tokens}>
-          <View style={styles.monthPicker}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Previous month"
-              onPress={() => stepMonth(-1)}
-              style={[styles.monthArrow, { backgroundColor: tokens.bgElevated }]}>
-              <SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} tintColor={tokens.textMuted} size={16} />
-            </Pressable>
-            <Text style={[styles.monthLabel, { color: tokens.textPrimary }]}>{monthLabel}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Next month"
-              onPress={() => stepMonth(1)}
-              style={[styles.monthArrow, { backgroundColor: tokens.bgElevated }]}>
-              <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} tintColor={tokens.textMuted} size={16} />
-            </Pressable>
+          <View style={[styles.segmentedControl, { backgroundColor: tokens.bgElevated, borderColor: tokens.border }]}>
+            {(['month', 'range'] as const).map((mode) => {
+              const selected = exportMode === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setExportMode(mode)}
+                  style={[
+                    styles.segmentButton,
+                    selected && { backgroundColor: tokens.bgCard, borderColor: tokens.border },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: selected ? tokens.textPrimary : tokens.textMuted },
+                    ]}>
+                    {mode === 'month' ? 'Month' : 'Custom Range'}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
+
+          {exportMode === 'month' ? (
+            <View style={styles.monthPicker}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Previous month"
+                onPress={() => stepMonth(-1)}
+                style={[styles.monthArrow, { backgroundColor: tokens.bgElevated }]}>
+                <SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} tintColor={tokens.textMuted} size={16} />
+              </Pressable>
+              <Text style={[styles.monthLabel, { color: tokens.textPrimary }]}>{monthLabel}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Next month"
+                onPress={() => stepMonth(1)}
+                style={[styles.monthArrow, { backgroundColor: tokens.bgElevated }]}>
+                <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} tintColor={tokens.textMuted} size={16} />
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.rangePickerContainer}>
+              <View style={styles.rangePickerRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Choose start date"
+                  onPress={() => openRangeDatePicker('start')}
+                  style={[styles.rangeDateButton, { backgroundColor: tokens.bgElevated, borderColor: tokens.border }]}>
+                  <Text style={[styles.rangeDateLabel, { color: tokens.textMuted }]}>Start date</Text>
+                  <Text style={[styles.rangeDateValue, { color: tokens.textPrimary }]}>
+                    {fullDateFormatter.format(rangeStart)}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Choose end date"
+                  onPress={() => openRangeDatePicker('end')}
+                  style={[styles.rangeDateButton, { backgroundColor: tokens.bgElevated, borderColor: tokens.border }]}>
+                  <Text style={[styles.rangeDateLabel, { color: tokens.textMuted }]}>End date</Text>
+                  <Text style={[styles.rangeDateValue, { color: tokens.textPrimary }]}>
+                    {fullDateFormatter.format(rangeEnd)}
+                  </Text>
+                </Pressable>
+              </View>
+              {rangePickerTarget && Platform.OS === 'ios' ? (
+                <View style={[styles.iosTimePicker, { borderTopColor: tokens.border }]}>
+                  <DateTimePicker
+                    value={editedRangeDate ?? (rangePickerTarget === 'start' ? rangeStart : rangeEnd)}
+                    mode="date"
+                    display="inline"
+                    themeVariant={resolvedTheme}
+                    onChange={(_event, selectedDate) => {
+                      if (selectedDate) setEditedRangeDate(selectedDate);
+                    }}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      if (editedRangeDate) {
+                        if (rangePickerTarget === 'start') setRangeStart(editedRangeDate);
+                        else setRangeEnd(editedRangeDate);
+                      }
+                      setRangePickerTarget(null);
+                    }}
+                    style={styles.doneButton}>
+                    <Text style={[styles.doneText, { color: tokens.accentPrimary }]}>Done</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+          )}
+
+          {exportMode === 'range' && !isRangeValid ? (
+            <Text style={[styles.validationHint, { color: tokens.statusExpense }]}>
+              Start date must be on or before end date.
+            </Text>
+          ) : activeTxCount === 0 ? (
+            <Text style={[styles.validationHint, { color: tokens.textMuted }]}>
+              No transactions found for this {exportMode === 'month' ? 'month' : 'date range'}.
+            </Text>
+          ) : null}
+
           <Pressable
             accessibilityRole="button"
-            disabled={working}
+            disabled={!canExport}
             onPress={() => void runAction(
-              () => exportMonthlyStatement(db, selectedMonth.getFullYear(), selectedMonth.getMonth()),
+              () => exportMode === 'month'
+                ? exportMonthlyStatement(db, selectedMonth.getFullYear(), selectedMonth.getMonth())
+                : exportStatementForRange(db, rangeStart, rangeEnd),
               'Statement exported'
             )}
             style={({ pressed }) => [
               styles.primaryAction,
               { backgroundColor: tokens.accentPrimary },
-              pressed && styles.pressed,
-              working && styles.disabled,
+              pressed && canExport && styles.pressed,
+              !canExport && styles.disabled,
             ]}>
             <SymbolView name={{ ios: 'doc.richtext', android: 'picture_as_pdf', web: 'picture_as_pdf' }} tintColor="#FFFFFF" size={18} />
-            <Text style={styles.primaryActionText}>Export {monthLabel} as PDF</Text>
+            <Text style={styles.primaryActionText}>{exportButtonLabel}</Text>
           </Pressable>
         </SettingsSection>
 
@@ -565,6 +750,15 @@ const styles = StyleSheet.create({
   doneText: { fontWeight: '800', fontSize: 13 },
   secondaryAction: { minHeight: 46, borderWidth: 1, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, marginTop: 10 },
   secondaryActionText: { fontSize: 13, fontWeight: '700' },
+  segmentedControl: { flexDirection: 'row', borderWidth: 1, borderRadius: 14, padding: 3, gap: 4, marginBottom: 14 },
+  segmentButton: { flex: 1, minHeight: 36, borderRadius: 11, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  segmentText: { fontSize: 12, fontWeight: '700' },
+  rangePickerContainer: { marginBottom: 12, gap: 10 },
+  rangePickerRow: { flexDirection: 'row', gap: 10 },
+  rangeDateButton: { flex: 1, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, gap: 3 },
+  rangeDateLabel: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
+  rangeDateValue: { fontSize: 13, fontWeight: '700' },
+  validationHint: { fontSize: 12, lineHeight: 16, marginBottom: 10, textAlign: 'center' },
   monthPicker: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 15 },
   monthArrow: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   monthLabel: { fontSize: 15, fontWeight: '700' },
@@ -574,7 +768,7 @@ const styles = StyleSheet.create({
   dangerActionText: { fontSize: 13, fontWeight: '800' },
   aboutRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  modalBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.72)' },
+  modalBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.72)' },
   modalCard: {
     backgroundColor: '#0A0A0A',
     borderTopLeftRadius: 24,
