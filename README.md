@@ -1,56 +1,54 @@
-# Welcome to your Expo app 👋
+# Sinop (`sinopX`)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+An offline-first personal finance and wallet tracking mobile application built with **React Native**, **Expo**, and **SQLite**. Designed for fast local expense logging, multi-wallet management with custom Philippine bank and e-wallet templates, interval-based category budgets, and clean reporting—no internet connection or cloud account required.
 
-## Get started
+![Version](https://img.shields.io/badge/version-1.3.0-EC4899)
+![Platform](https://img.shields.io/badge/platform-Android-green)
+![Storage](https://img.shields.io/badge/storage-SQLite_(Offline--First)-blue)
 
-1. Install dependencies
+---
 
+## Features
+
+### 1. Offline-First Wallet & Transaction Management
+- **Local-First Architecture:** All data is stored directly on the device using `expo-sqlite` for instant reads/writes and full privacy without relying on external servers.
+- **Custom Philippine Bank & E-Wallet Templates:** Visual wallet cards styled for popular local accounts, including **MariBank**, **GoTyme**, **GrabPay**, **BDO** / **BDO Pay**, and more.
+- **Card Rearrangement:** Organize and reorder wallet cards with drag-and-drop guides.
+- **Hidden Liability Wallet:** Dedicated hidden wallet support featuring shift-end auto-split logic for managing obligations separately from spendable cash.
+
+### 2. Interval-Based Budgeting & Analytics
+- **Category Budgets:** Set fixed-amount budgets per category with configurable intervals and alerts.
+- **Plan & Donut Analytics:** Interactive visual breakdowns of spending vs. remaining budget, tracking uncategorized and interval-based spending cleanly.
+- **Safe-to-Spend Calculations:** Handles mixed safe-to-spend intervals and allows "start fresh from now" filtering to keep projections accurate.
+- **Budget History & Safeguards:** Browse past months in read-only mode while restricting new budget creation to the current or future months.
+
+### 3. Reporting & Utilities
+- **PDF & CSV Exports:** Generate shareable financial reports with custom date filtering.
+- **Local Notifications:** On-device reminders and budget alerts.
+- **High-Contrast Pink UI Theme:** Clean, modern interface featuring a cohesive Pink accent palette (`#EC4899` primary accent, `#DB2777` active states).
+
+---
+
+## Tech Stack
+
+- **Framework:** [React Native](https://reactnative.dev/) with [Expo](https://expo.dev/) (SDK 58)
+- **Language:** [TypeScript](https://www.typescriptlang.org/)
+- **Local Database:** `expo-sqlite`
+- **Build & Tooling:** EAS Build (Android APK), JDK 17, Android SDK
+
+---
+
+## Getting Started
+
+### Prerequisites
+- Node.js (LTS recommended)
+- npm or yarn
+- JDK 17 & Android SDK (for local Android builds)
+- [Expo CLI](https://docs.expo.dev/get-started/installation/) / EAS CLI
+
+### Installation
+
+1. **Clone the repository**
    ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
-
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+   git clone [https://github.com/CodeWithRibo/sinop.git](https://github.com/CodeWithRibo/sinop.git)
+   cd sinop
