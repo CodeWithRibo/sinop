@@ -8,6 +8,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { QuickTransactionModal } from '@/components/quick-transaction-modal';
+import { ReceiveQrModal } from '@/components/receive-qr-modal';
 import { TransactionDetailsModal } from '@/components/transaction-details-modal';
 import { SegmentedControl } from '@/components/segmented-control';
 import { useDesignSystem } from '@/components/design-system-provider';
@@ -15,6 +16,7 @@ import { useToast } from '@/components/toast-provider';
 import { getAccountIconImageUri, getAccountIconSymbol } from '@/constants/account-icons';
 import { getCategoryIconSymbol } from '@/constants/category-icons';
 import { accountTemplateLogos } from '@/constants/account-template-logos';
+import { deleteReceiveQrFile } from '@/utils/receive-qr-storage';
 import {
   useAccountTransactions,
   useAccountsWithBalances,
@@ -96,6 +98,7 @@ export function AccountDetailsModal({
   const account = liveAccounts.data?.find((item) => item.id === initialAccount?.id) ?? initialAccount;
   const [period, setPeriod] = useState<AccountTransactionPeriod>('week');
   const [statisticsVisible, setStatisticsVisible] = useState(false);
+  const [qrModalVisible, setQrModalVisible] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [archiveConfirm, setArchiveConfirm] = useState(false);
   const [busyAction, setBusyAction] = useState<'archive' | 'delete' | null>(null);
@@ -184,7 +187,11 @@ export function AccountDetailsModal({
     setActionError(null);
     try {
       if (action === 'archive') await onArchive();
-      else await onDelete();
+      else {
+        const qrToClean = account.receiveQrUri;
+        await onDelete();
+        if (qrToClean) await deleteReceiveQrFile(qrToClean);
+      }
       showToast(
         action === 'archive'
           ? account.isArchived ? 'Account restored.' : 'Account archived.'
@@ -274,6 +281,28 @@ export function AccountDetailsModal({
                 }}
                 style={[styles.headerButton, { backgroundColor: `${tokens.accentPrimary}20` }]}>
                 <SymbolView name={{ ios: 'archivebox', android: 'inventory_2', web: 'inventory_2' }} tintColor={tokens.accentPrimary} size={18} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${account.name} Receive QR`}
+                onPress={() => setQrModalVisible(true)}
+                style={[styles.headerButton, { backgroundColor: tokens.bgCard }]}>
+                <SymbolView
+                  name={{ ios: 'qrcode', android: 'qr_code_2', web: 'qr_code_2' }}
+                  tintColor={account.receiveQrUri ? tokens.accentPrimary : tokens.textPrimary}
+                  size={18}
+                />
+                {account.receiveQrUri ? (
+                  <View
+                    style={[
+                      styles.qrSavedDot,
+                      {
+                        backgroundColor: tokens.accentPrimary,
+                        borderColor: tokens.bgCard,
+                      },
+                    ]}
+                  />
+                ) : null}
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -383,20 +412,20 @@ export function AccountDetailsModal({
                   <View style={styles.dayTotals}>
                     <Text
                       accessibilityLabel={`Expenses ${money(dayTransactions
-                        .filter((transaction) => transaction.direction === 'out')
+                        .filter((transaction) => transaction.direction === 'out' && !transaction.isAdjustment && transaction.type !== 'beginning_balance')
                         .reduce((sum, transaction) => sum + transaction.amountCents, 0))}`}
                       style={[styles.dayTotal, { color: tokens.statusExpense }]}>
                       -{money(dayTransactions
-                        .filter((transaction) => transaction.direction === 'out')
+                        .filter((transaction) => transaction.direction === 'out' && !transaction.isAdjustment && transaction.type !== 'beginning_balance')
                         .reduce((sum, transaction) => sum + transaction.amountCents, 0))}
                     </Text>
                     <Text
                       accessibilityLabel={`Income ${money(dayTransactions
-                        .filter((transaction) => transaction.direction === 'in')
+                        .filter((transaction) => transaction.direction === 'in' && !transaction.isAdjustment && transaction.type !== 'beginning_balance')
                         .reduce((sum, transaction) => sum + transaction.amountCents, 0))}`}
                       style={[styles.dayTotal, { color: tokens.statusIncome }]}>
                       +{money(dayTransactions
-                        .filter((transaction) => transaction.direction === 'in')
+                        .filter((transaction) => transaction.direction === 'in' && !transaction.isAdjustment && transaction.type !== 'beginning_balance')
                         .reduce((sum, transaction) => sum + transaction.amountCents, 0))}
                     </Text>
                   </View>
@@ -431,6 +460,11 @@ export function AccountDetailsModal({
           )}
         </ScrollView>
 
+        <ReceiveQrModal
+          visible={qrModalVisible}
+          account={account}
+          onClose={() => setQrModalVisible(false)}
+        />
         <TransactionDetailsModal
           transaction={transactionDetails && account ? {
             id: transactionDetails.id,
@@ -936,7 +970,8 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 36, gap: 18 },
   header: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerActions: { flexDirection: 'row', gap: 10 },
-  headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 17 },
+  headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 17, position: 'relative' },
+  qrSavedDot: { position: 'absolute', top: 9, right: 9, width: 8, height: 8, borderRadius: 4, borderWidth: 1.5 },
   accountCard: { minHeight: 220, justifyContent: 'space-between', borderRadius: 28, padding: 22, overflow: 'hidden', position: 'relative' },
   accountWatermark: { position: 'absolute', width: 220, height: 220, top: -105, left: -85, borderRadius: 110, backgroundColor: 'rgba(255,255,255,0.07)' },
   accountSheen: { ...StyleSheet.absoluteFill },

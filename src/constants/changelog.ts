@@ -6,6 +6,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.4.0',
+    date: 'December 31, 2026',
+    changes: [
+      'Added per-account Receive QR Code upload, viewing, and management.',
+      'Fixed balance adjustments so they update wallet balances without counting as expenses or budgets.',
+    ],
+  },
+  {
     version: '1.3.0',
     date: 'December 29, 2026',
     changes: [

@@ -102,7 +102,7 @@ function formatDateTime(timestamp: number): string {
 }
 
 function transactionKind(transaction: HistoryTransaction): string {
-  if (transaction.type === 'beginning_balance') return 'Adjustment';
+  if (transaction.type === 'beginning_balance' || transaction.isAdjustment) return 'Adjustment';
   if (transaction.type === 'income') return 'Incoming';
   if (transaction.type === 'expense') return 'Expenses';
   return 'Transfer';
@@ -124,6 +124,9 @@ function toAccountTransaction(transaction: HistoryTransaction): AccountTransacti
     categoryIcon: transaction.categoryIcon,
     transferAccountName: transaction.transferAccountName,
     imageUri: transaction.imageUri,
+    isAdjustment: transaction.isAdjustment,
+    previousBalanceCents: transaction.previousBalanceCents,
+    newBalanceCents: transaction.newBalanceCents,
   };
 }
 
@@ -222,7 +225,9 @@ export default function HistoryScreen() {
     const validTimeFrom = parseTimeKey(timeFromFilter);
     const validTimeTo = parseTimeKey(timeToFilter);
     return (history.data ?? []).filter((transaction) => {
-      if (filter !== 'all' && transaction.type !== filter) return false;
+      const isAdjustment = transaction.type === 'beginning_balance' || Boolean(transaction.isAdjustment);
+      if (filter === 'beginning_balance' && !isAdjustment) return false;
+      if (filter !== 'all' && filter !== 'beginning_balance' && (isAdjustment || transaction.type !== filter)) return false;
       const txDate = new Date(transaction.timestamp);
       const transactionDate = localDateKey(txDate);
       if (validFrom && transactionDate < validFrom) return false;
@@ -254,16 +259,14 @@ export default function HistoryScreen() {
       const date = dateFromKey(dateKey) ?? new Date();
       const incomingCents = transactions.reduce(
         (sum, transaction) =>
-          sum + (transaction.type === 'income' ||
-            (transaction.type === 'beginning_balance' && transaction.direction === 'in')
+          sum + (transaction.type === 'income' && !transaction.isAdjustment
             ? transaction.amountCents
             : 0),
         0
       );
       const expenseCents = transactions.reduce(
         (sum, transaction) =>
-          sum + (transaction.type === 'expense' ||
-            (transaction.type === 'beginning_balance' && transaction.direction === 'out')
+          sum + (transaction.type === 'expense' && !transaction.isAdjustment
             ? transaction.amountCents
             : 0),
         0
@@ -755,23 +758,32 @@ function HistoryRow({
   onOpenActions: () => void;
 }) {
   const { tokens } = useDesignSystem();
+  const isAdjustment = transaction.type === 'beginning_balance' || Boolean(transaction.isAdjustment);
   const isIncoming = transaction.type === 'income' ||
     (transaction.type === 'beginning_balance' && transaction.direction === 'in');
-  const color = isIncoming
-    ? tokens.statusIncome
-    : transaction.type === 'expense' || transaction.type === 'beginning_balance'
-      ? tokens.statusExpense
-      : tokens.textPrimary;
-  const symbol: SymbolName = transaction.type === 'transfer'
-    ? { ios: 'arrow.left.arrow.right', android: 'swap_horiz', web: 'swap_horiz' }
-    : transaction.type === 'beginning_balance'
-      ? { ios: 'pencil', android: 'edit', web: 'edit' }
+  const color = isAdjustment
+    ? tokens.textMuted
+    : isIncoming
+      ? tokens.statusIncome
+      : transaction.type === 'expense'
+        ? tokens.statusExpense
+        : tokens.textPrimary;
+  const symbol: SymbolName = isAdjustment
+    ? { ios: 'slider.horizontal.3', android: 'tune', web: 'tune' }
+    : transaction.type === 'transfer'
+      ? { ios: 'arrow.left.arrow.right', android: 'swap_horiz', web: 'swap_horiz' }
       : transaction.type === 'income'
         ? { ios: 'plus', android: 'add', web: 'add' }
         : getCategoryIconSymbol(transaction.categoryIcon ?? 'apps');
-  const accountCaption = transaction.type === 'transfer' && transaction.transferAccountName
-    ? `${transaction.accountName} → ${transaction.transferAccountName}`
-    : transaction.accountName;
+  const accountCaption = isAdjustment &&
+    transaction.previousBalanceCents !== null &&
+    transaction.previousBalanceCents !== undefined &&
+    transaction.newBalanceCents !== null &&
+    transaction.newBalanceCents !== undefined
+    ? `From ${hideBalances ? '••••' : formatMoney(transaction.previousBalanceCents)} → ${hideBalances ? '••••' : formatMoney(transaction.newBalanceCents)} · ${transaction.accountName}`
+    : transaction.type === 'transfer' && transaction.transferAccountName
+      ? `${transaction.accountName} → ${transaction.transferAccountName}`
+      : transaction.accountName;
   const amountLabel = transaction.type === 'income' ||
     (transaction.type === 'beginning_balance' && transaction.direction === 'in')
     ? `+${hideBalances ? '••••••' : formatMoney(transaction.amountCents)}`
@@ -784,11 +796,11 @@ function HistoryRow({
       <Text style={[styles.timeLabel, { color: tokens.textMuted }]}>{formatDateTime(transaction.timestamp)}</Text>
       <View style={styles.timelineRow}>
         <View style={styles.timeline}>
-          <View style={[styles.timelineDot, { backgroundColor: color }]} />
+          <View style={[styles.timelineDot, { backgroundColor: isAdjustment ? tokens.border : color }]} />
           <View style={[styles.timelineLine, { backgroundColor: tokens.border }]} />
         </View>
         <View style={[styles.transactionCard, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
-          <View style={[styles.transactionIcon, { backgroundColor: `${color}20` }]}>
+          <View style={[styles.transactionIcon, { backgroundColor: isAdjustment ? tokens.bgElevated : `${color}20` }]}>
             <SymbolView name={symbol} tintColor={color} size={21} />
           </View>
           <View style={styles.transactionCopy}>
@@ -796,14 +808,22 @@ function HistoryRow({
               {transaction.title}
             </Text>
             <Text numberOfLines={1} style={[styles.transactionMeta, { color: tokens.textMuted }]}>
-              {transaction.categoryName && transaction.type !== 'transfer'
+              {transaction.categoryName && transaction.type !== 'transfer' && !isAdjustment
                 ? `${transaction.categoryName} · ${accountCaption}`
                 : accountCaption}
             </Text>
           </View>
           <View style={styles.transactionValues}>
             <Text numberOfLines={1} style={[styles.amountText, { color }]}>{amountLabel}</Text>
-            <Text style={[styles.typeText, { color }]}>{transactionKind(transaction)}</Text>
+            {isAdjustment ? (
+              <View style={[styles.adjustmentBadge, { backgroundColor: tokens.bgElevated, borderColor: tokens.border }]}>
+                <Text style={[styles.adjustmentBadgeText, { color: tokens.textMuted }]}>
+                  {transactionKind(transaction)}
+                </Text>
+              </View>
+            ) : (
+              <Text style={[styles.typeText, { color }]}>{transactionKind(transaction)}</Text>
+            )}
             {balanceAfterCents !== undefined ? (
               <Text numberOfLines={1} style={[styles.typeText, { color: tokens.textMuted }]}>
                 Bal: {hideBalances ? '••••' : formatMoney(balanceAfterCents)}
@@ -889,6 +909,8 @@ const styles = StyleSheet.create({
   transactionValues: { maxWidth: 112, alignItems: 'flex-end', gap: 5 },
   amountText: { fontSize: 12, fontWeight: '800' },
   typeText: { fontSize: 9, fontWeight: '800' },
+  adjustmentBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
+  adjustmentBadgeText: { fontSize: 9, fontWeight: '700', letterSpacing: 0.2 },
   moreButton: { width: 28, height: 40, alignItems: 'center', justifyContent: 'center' },
   emptyCard: { marginTop: 8, minHeight: 160, padding: 22, borderWidth: 1, borderRadius: 23, alignItems: 'center', justifyContent: 'center', gap: 9 },
   emptyIcon: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },

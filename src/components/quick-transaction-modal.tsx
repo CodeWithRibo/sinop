@@ -150,9 +150,11 @@ function QuickTransactionForm({
   const { showToast } = useToast();
   const accounts = useAccountsWithBalances();
   const [type, setType] = useState<QuickTransactionMode>(
-    initialTransaction?.type === 'beginning_balance'
-      ? 'income'
-      : initialTransaction?.type ?? 'expense'
+    initialTransaction?.isAdjustment
+      ? 'adjust'
+      : initialTransaction?.type === 'beginning_balance'
+        ? 'income'
+        : initialTransaction?.type ?? 'expense'
   );
   const categories = useCategories(type === 'income' ? 'income' : 'expense');
   const [note, setNote] = useState(
@@ -279,6 +281,10 @@ function QuickTransactionForm({
         type: effectiveType,
         timestamp: loggedAt.getTime(),
         imageUri,
+        isAdjustment: type === 'adjust',
+        previousBalanceCents:
+          type === 'adjust' && selectedAccount ? selectedAccount.balanceCents : null,
+        newBalanceCents: type === 'adjust' ? amountCents : null,
       };
       if (mode === 'edit' && initialTransaction && initialTransaction.type !== 'beginning_balance') {
         await updateTransaction(db, initialTransaction.id, transactionData);

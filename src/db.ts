@@ -64,6 +64,7 @@ export type AccountSummary = Omit<AccountTemplate, 'id' | 'group' | 'icon'> & {
   createdAt: number;
   isArchived: boolean;
   excludeFromNetWorth: boolean;
+  receiveQrUri?: string | null;
 };
 
 type AccountTemplateRow = {
@@ -158,6 +159,9 @@ export type RecentTransaction = {
   categoryId: string | null;
   transferAccountId: string | null;
   imageUri: string | null;
+  isAdjustment?: boolean;
+  previousBalanceCents?: number | null;
+  newBalanceCents?: number | null;
 };
 
 export type AccountTransactionPeriod = 'week' | 'month' | 'all';
@@ -181,6 +185,9 @@ export type AccountTransaction = {
   categoryIcon: string | null;
   transferAccountName: string | null;
   imageUri: string | null;
+  isAdjustment?: boolean;
+  previousBalanceCents?: number | null;
+  newBalanceCents?: number | null;
 };
 
 export type SpendingDay = {
@@ -520,11 +527,24 @@ export async function initializeDatabase(db: SQLiteDatabase): Promise<void> {
   if (!accountColumnNames.has('template_id')) {
     await db.execAsync('ALTER TABLE accounts ADD COLUMN template_id TEXT');
   }
+  if (!accountColumnNames.has('receive_qr_uri')) {
+    await db.execAsync('ALTER TABLE accounts ADD COLUMN receive_qr_uri TEXT');
+  }
   const transactionColumns = await db.getAllAsync<{ name: string }>(
     'PRAGMA table_info(transactions)'
   );
-  if (!transactionColumns.some((column) => column.name === 'image_uri')) {
+  const transactionColumnNames = new Set(transactionColumns.map((column) => column.name));
+  if (!transactionColumnNames.has('image_uri')) {
     await db.execAsync('ALTER TABLE transactions ADD COLUMN image_uri TEXT');
+  }
+  if (!transactionColumnNames.has('is_adjustment')) {
+    await db.execAsync('ALTER TABLE transactions ADD COLUMN is_adjustment INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!transactionColumnNames.has('previous_balance_cents')) {
+    await db.execAsync('ALTER TABLE transactions ADD COLUMN previous_balance_cents INTEGER');
+  }
+  if (!transactionColumnNames.has('new_balance_cents')) {
+    await db.execAsync('ALTER TABLE transactions ADD COLUMN new_balance_cents INTEGER');
   }
   const budgetLimitColumns = await db.getAllAsync<{ name: string }>(
     'PRAGMA table_info(budget_category_limits)'
@@ -735,6 +755,7 @@ export async function getAccountsWithBalances(db: SQLiteDatabase): Promise<Accou
     opening_balance_cents: number;
     is_archived: number;
     exclude_from_net_worth: number;
+    receive_qr_uri: string | null;
   }>(`
     SELECT
       a.id,
@@ -749,6 +770,7 @@ export async function getAccountsWithBalances(db: SQLiteDatabase): Promise<Accou
       a.balance_cents AS opening_balance_cents,
       a.is_archived,
       a.exclude_from_net_worth,
+      a.receive_qr_uri,
       a.balance_cents + COALESCE(SUM(
         CASE
           WHEN t.account_id = a.id AND t.type = 'income' THEN t.amount_cents
@@ -787,6 +809,7 @@ export async function getAccountsWithBalances(db: SQLiteDatabase): Promise<Accou
     createdAt: row.created_at,
     isArchived: row.is_archived === 1,
     excludeFromNetWorth: row.exclude_from_net_worth === 1,
+    receiveQrUri: row.receive_qr_uri ?? null,
   }));
 }
 
@@ -846,21 +869,22 @@ export async function getDailyBalanceTrend(
       timestamp: number;
       amount_cents: number;
       type: TransactionType | 'transfer_in' | 'transfer_out';
+      is_adjustment: number;
     }>(
-      `SELECT timestamp, amount_cents, type FROM (
-         SELECT t.timestamp, t.amount_cents, t.type
+      `SELECT timestamp, amount_cents, type, is_adjustment FROM (
+         SELECT t.timestamp, t.amount_cents, t.type, COALESCE(t.is_adjustment, 0) AS is_adjustment
          FROM transactions t
          JOIN accounts a ON a.id = t.account_id
          WHERE t.timestamp >= ? AND t.timestamp < ? AND t.type IN ('income', 'expense')
            AND a.is_template = 0 AND a.is_archived = 0 AND a.exclude_from_net_worth = 0
          UNION ALL
-         SELECT t.timestamp, t.amount_cents, 'transfer_out' AS type
+         SELECT t.timestamp, t.amount_cents, 'transfer_out' AS type, 0 AS is_adjustment
          FROM transactions t
          JOIN accounts a ON a.id = t.account_id
          WHERE t.timestamp >= ? AND t.timestamp < ? AND t.type = 'transfer'
            AND a.is_template = 0 AND a.is_archived = 0 AND a.exclude_from_net_worth = 0
          UNION ALL
-         SELECT t.timestamp, t.amount_cents, 'transfer_in' AS type
+         SELECT t.timestamp, t.amount_cents, 'transfer_in' AS type, 0 AS is_adjustment
          FROM transactions t
          JOIN accounts a ON a.id = t.transfer_account_id
          WHERE t.timestamp >= ? AND t.timestamp < ? AND t.type = 'transfer'
@@ -899,10 +923,10 @@ export async function getDailyBalanceTrend(
     ) {
       const transaction = transactions[transactionIndex];
       if (transaction.type === 'income') {
-        incomingCents += transaction.amount_cents;
+        if (!transaction.is_adjustment) incomingCents += transaction.amount_cents;
         balance += transaction.amount_cents;
       } else if (transaction.type === 'expense') {
-        spentCents += transaction.amount_cents;
+        if (!transaction.is_adjustment) spentCents += transaction.amount_cents;
         balance -= transaction.amount_cents;
       } else {
         balance += transaction.type === 'transfer_in'
@@ -976,6 +1000,7 @@ export async function getRecentIncome(
      JOIN accounts a ON a.id = t.account_id
      LEFT JOIN categories c ON c.id = t.category_id
      WHERE t.type = 'income'
+       AND COALESCE(t.is_adjustment, 0) = 0
        AND (? IS NULL OR t.timestamp >= ?)
        AND t.timestamp <= ?
      ORDER BY t.timestamp DESC, t.id DESC
@@ -1040,7 +1065,7 @@ export async function getTodaysSnapshot(
     db.getFirstAsync<{ spent_cents: number; transaction_count: number }>(
       `SELECT COALESCE(SUM(amount_cents), 0) AS spent_cents, COUNT(*) AS transaction_count
        FROM transactions
-       WHERE type = 'expense' AND timestamp >= ? AND timestamp < ?`,
+       WHERE type = 'expense' AND COALESCE(is_adjustment, 0) = 0 AND timestamp >= ? AND timestamp < ?`,
       start.getTime(),
       end.getTime()
     ),
@@ -1126,7 +1151,7 @@ export async function getCategoryBudgetProgress(
       db.getFirstAsync<{ amount_cents: number }>(
         `SELECT COALESCE(SUM(amount_cents), 0) AS amount_cents
          FROM transactions
-         WHERE category_id = ? AND type = ? AND timestamp >= ? AND timestamp < ?`,
+         WHERE category_id = ? AND type = ? AND COALESCE(is_adjustment, 0) = 0 AND timestamp >= ? AND timestamp < ?`,
         row.category_id,
         transactionType,
         effectiveStart,
@@ -1136,7 +1161,7 @@ export async function getCategoryBudgetProgress(
         ? db.getFirstAsync<{ amount_cents: number }>(
             `SELECT COALESCE(SUM(amount_cents), 0) AS amount_cents
              FROM transactions
-             WHERE type = 'income' AND timestamp >= ? AND timestamp < ?`,
+             WHERE type = 'income' AND COALESCE(is_adjustment, 0) = 0 AND timestamp >= ? AND timestamp < ?`,
             effectiveStart,
             bounds.end
           )
@@ -1154,7 +1179,7 @@ export async function getCategoryBudgetProgress(
         db.getFirstAsync<{ amount_cents: number }>(
           `SELECT COALESCE(SUM(amount_cents), 0) AS amount_cents
            FROM transactions
-           WHERE category_id = ? AND type = ? AND timestamp >= ? AND timestamp < ?`,
+           WHERE category_id = ? AND type = ? AND COALESCE(is_adjustment, 0) = 0 AND timestamp >= ? AND timestamp < ?`,
           row.category_id,
           transactionType,
           previousBounds.start,
@@ -1164,7 +1189,7 @@ export async function getCategoryBudgetProgress(
           ? db.getFirstAsync<{ amount_cents: number }>(
               `SELECT COALESCE(SUM(amount_cents), 0) AS amount_cents
                FROM transactions
-               WHERE type = 'income' AND timestamp >= ? AND timestamp < ?`,
+               WHERE type = 'income' AND COALESCE(is_adjustment, 0) = 0 AND timestamp >= ? AND timestamp < ?`,
               previousBounds.start,
               previousBounds.end
             )
@@ -1257,6 +1282,7 @@ export async function getCategoryBudgetTransactions(
      LEFT JOIN categories c ON c.id = t.category_id
      WHERE t.category_id = ?
        AND t.type = 'expense'
+       AND COALESCE(t.is_adjustment, 0) = 0
        AND t.timestamp >= ?
        AND t.timestamp < ?
      ORDER BY t.timestamp DESC, t.id DESC`,
@@ -1299,7 +1325,7 @@ export async function getCategoryBudgetFullCycleSpent(
   const row = await db.getFirstAsync<{ amount_cents: number }>(
     `SELECT COALESCE(SUM(amount_cents), 0) AS amount_cents
      FROM transactions
-     WHERE category_id = ? AND type = 'expense' AND timestamp >= ? AND timestamp < ?`,
+     WHERE category_id = ? AND type = 'expense' AND COALESCE(is_adjustment, 0) = 0 AND timestamp >= ? AND timestamp < ?`,
     categoryId,
     bounds.start,
     bounds.end
@@ -1490,12 +1516,17 @@ export async function getAllTransactions(
     transfer_account_id: string | null;
     transfer_account_name: string | null;
     image_uri: string | null;
+    is_adjustment: number;
+    previous_balance_cents: number | null;
+    new_balance_cents: number | null;
   }>(
     `SELECT
        t.id, t.title, t.type, t.amount_cents, t.timestamp,
        a.id AS account_id, a.name AS account_name, a.bg_color AS account_bg_color,
        a.text_color AS account_text_color, a.icon AS account_icon,
        t.category_id, t.transfer_account_id, t.image_uri,
+       COALESCE(t.is_adjustment, 0) AS is_adjustment,
+       t.previous_balance_cents, t.new_balance_cents,
        c.name AS category_name, c.color AS category_color, c.icon AS category_icon,
        destination.name AS transfer_account_name
      FROM transactions t
@@ -1525,6 +1556,9 @@ export async function getAllTransactions(
     transferAccountId: row.transfer_account_id,
     imageUri: row.image_uri,
     direction: row.type === 'income' ? 'in' : 'out',
+    isAdjustment: row.is_adjustment === 1,
+    previousBalanceCents: row.previous_balance_cents ?? null,
+    newBalanceCents: row.new_balance_cents ?? null,
   }));
   const openingBalances = await db.getAllAsync<{
     id: string;
@@ -1659,6 +1693,9 @@ export async function getAccountTransactions(
     transfer_account_id: string | null;
     category_id: string | null;
     image_uri: string | null;
+    is_adjustment: number;
+    previous_balance_cents: number | null;
+    new_balance_cents: number | null;
     category_name: string | null;
     category_color: string | null;
     category_icon: string | null;
@@ -1674,6 +1711,9 @@ export async function getAccountTransactions(
        t.transfer_account_id,
        t.category_id,
        t.image_uri,
+       COALESCE(t.is_adjustment, 0) AS is_adjustment,
+       t.previous_balance_cents,
+       t.new_balance_cents,
        c.name AS category_name,
        c.color AS category_color,
        c.icon AS category_icon,
@@ -1714,6 +1754,9 @@ export async function getAccountTransactions(
     categoryIcon: row.category_icon,
     transferAccountName: row.transfer_account_name,
     imageUri: row.image_uri,
+    isAdjustment: row.is_adjustment === 1,
+    previousBalanceCents: row.previous_balance_cents ?? null,
+    newBalanceCents: row.new_balance_cents ?? null,
   }));
   const account = await db.getFirstAsync<{
     opening_balance_cents: number;
@@ -1763,7 +1806,7 @@ export async function getLastSevenDaysSpending(
   const rows = await db.getAllAsync<{ timestamp: number; amount_cents: number }>(
     `SELECT timestamp, amount_cents
      FROM transactions
-     WHERE type = 'expense' AND timestamp >= ? AND timestamp < ?`,
+     WHERE type = 'expense' AND COALESCE(is_adjustment, 0) = 0 AND timestamp >= ? AND timestamp < ?`,
     firstDay.getTime(),
     end.getTime()
   );
@@ -1816,7 +1859,7 @@ export async function getSpendingPeriodSummary(
   }>(
     `SELECT timestamp, amount_cents, category_id
      FROM transactions
-     WHERE type = 'expense' AND timestamp >= ? AND timestamp < ?`,
+     WHERE type = 'expense' AND COALESCE(is_adjustment, 0) = 0 AND timestamp >= ? AND timestamp < ?`,
     start.getTime(),
     end.getTime()
   );
@@ -2093,6 +2136,20 @@ export async function setAccountArchived(
     accountId
   );
   if (result.changes === 0) throw new Error('Account was not found or cannot be archived.');
+  notifyLiveQueries();
+}
+
+export async function setAccountReceiveQr(
+  db: SQLiteDatabase,
+  accountId: string,
+  receiveQrUri: string | null
+): Promise<void> {
+  const result = await db.runAsync(
+    'UPDATE accounts SET receive_qr_uri = ? WHERE id = ? AND is_template = 0',
+    receiveQrUri,
+    accountId
+  );
+  if (result.changes === 0) throw new Error('Account was not found or cannot be updated.');
   notifyLiveQueries();
 }
 
@@ -2375,6 +2432,9 @@ export async function createTransaction(
     type: TransactionType;
     timestamp?: number;
     imageUri?: string | null;
+    isAdjustment?: boolean;
+    previousBalanceCents?: number | null;
+    newBalanceCents?: number | null;
   }
 ): Promise<string> {
   const amountCents = assertPositiveCents(transaction.amountCents);
@@ -2392,17 +2452,20 @@ export async function createTransaction(
   const id = createId('transaction');
   await db.runAsync(
     `INSERT INTO transactions
-      (id, account_id, transfer_account_id, category_id, title, amount_cents, type, timestamp, image_uri)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, account_id, transfer_account_id, category_id, title, amount_cents, type, timestamp, image_uri, is_adjustment, previous_balance_cents, new_balance_cents)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     transaction.accountId,
     transaction.transferAccountId ?? null,
-    transaction.type === 'transfer' ? null : transaction.categoryId ?? null,
+    transaction.type === 'transfer' || transaction.isAdjustment ? null : transaction.categoryId ?? null,
     transaction.title.trim(),
     amountCents,
     transaction.type,
     transaction.timestamp ?? Date.now(),
-    transaction.imageUri ?? null
+    transaction.imageUri ?? null,
+    transaction.isAdjustment ? 1 : 0,
+    transaction.isAdjustment ? (transaction.previousBalanceCents ?? null) : null,
+    transaction.isAdjustment ? (transaction.newBalanceCents ?? null) : null
   );
   notifyLiveQueries();
   return id;
@@ -2420,6 +2483,9 @@ export async function updateTransaction(
     type: TransactionType;
     timestamp: number;
     imageUri?: string | null;
+    isAdjustment?: boolean;
+    previousBalanceCents?: number | null;
+    newBalanceCents?: number | null;
   }
 ): Promise<void> {
   const title = transaction.title.trim();
@@ -2439,16 +2505,20 @@ export async function updateTransaction(
   const result = await db.runAsync(
     `UPDATE transactions
      SET account_id = ?, transfer_account_id = ?, category_id = ?, title = ?,
-         amount_cents = ?, type = ?, timestamp = ?, image_uri = ?
+         amount_cents = ?, type = ?, timestamp = ?, image_uri = ?,
+         is_adjustment = ?, previous_balance_cents = ?, new_balance_cents = ?
      WHERE id = ?`,
     transaction.accountId,
     transaction.type === 'transfer' ? transaction.transferAccountId ?? null : null,
-    transaction.type === 'transfer' ? null : transaction.categoryId ?? null,
+    transaction.type === 'transfer' || transaction.isAdjustment ? null : transaction.categoryId ?? null,
     title,
     amountCents,
     transaction.type,
     transaction.timestamp,
     transaction.imageUri ?? null,
+    transaction.isAdjustment ? 1 : 0,
+    transaction.isAdjustment ? (transaction.previousBalanceCents ?? null) : null,
+    transaction.isAdjustment ? (transaction.newBalanceCents ?? null) : null,
     transactionId
   );
   if (result.changes === 0) throw new Error('Transaction was not found or could not be updated.');
